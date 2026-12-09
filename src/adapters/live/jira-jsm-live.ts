@@ -17,6 +17,9 @@ import { request } from './request';
 
 const ORGANIZATIONS_SCHEMA = 'com.atlassian.servicedesk:sd-customer-organizations';
 const ORG_FIELD_TTL_MS = 24 * 60 * 60 * 1000;
+const SERVICE_DESK_LIMIT = 25;
+const SERVICE_DESK_PAGE_SIZE = 50;
+const SERVICE_DESK_MAX_PAGES = 10;
 const NOT_IMPLEMENTED = 'not implemented';
 
 interface OrgFieldCache {
@@ -54,6 +57,30 @@ function toOrganizations(value: unknown): Organization[] {
     if (id !== null && name !== null) orgs.push({ id, name });
   }
   return orgs;
+}
+
+/**
+ * Reduces the JSM SLA response to one snapshot, looking at ongoing cycles only:
+ * any breached cycle wins, else the earliest breach among running cycles,
+ * else paused when every ongoing cycle is paused, else none.
+ */
+export function parseSla(body: unknown, fetchedAtMs: number): SlaSnapshot {
+  const values = asObject(body).values;
+  const cycles = (Array.isArray(values) ? values : [])
+    .map((metric) => asObject(asObject(metric).ongoingCycle))
+    .filter((cycle) => Object.keys(cycle).length > 0);
+  if (cycles.length === 0) return { kind: 'none' };
+  if (cycles.some((cycle) => cycle.breached === true)) return { kind: 'breached' };
+  const notPaused = cycles.filter((cycle) => cycle.paused !== true);
+  if (notPaused.length === 0) return { kind: 'paused' };
+  const breachTimes: number[] = [];
+  for (const cycle of notPaused) {
+    const breachAt = asObject(cycle.breachTime).epochMillis;
+    const remaining = asObject(cycle.remainingTime).millis;
+    if (typeof breachAt === 'number') breachTimes.push(breachAt);
+    else if (typeof remaining === 'number') breachTimes.push(fetchedAtMs + remaining);
+  }
+  return breachTimes.length > 0 ? { kind: 'running', breachAtMs: Math.min(...breachTimes) } : { kind: 'none' };
 }
 
 /** Live Jira and JSM adapter. Every call runs as the current user. */
@@ -119,13 +146,31 @@ export class LiveJiraJsm implements JiraJsmPort {
     return views.filter((view): view is RequestView => view !== null);
   }
 
-  getSla(requestKey: string): Promise<SlaSnapshot> {
-    void requestKey;
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async getSla(requestKey: string): Promise<SlaSnapshot> {
+    const response = await request(route`/rest/servicedeskapi/request/${requestKey}/sla`);
+    return parseSla(await readJson(response), this.deps.clock());
   }
 
-  listServiceDesks(): Promise<ServiceDesk[]> {
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async listServiceDesks(): Promise<ServiceDesk[]> {
+    const desks: ServiceDesk[] = [];
+    let start = 0;
+    for (let page = 0; page < SERVICE_DESK_MAX_PAGES; page += 1) {
+      const response = await request(
+        route`/rest/servicedeskapi/servicedesk?start=${start}&limit=${SERVICE_DESK_PAGE_SIZE}`,
+      );
+      const body = asObject(await readJson(response));
+      const values = Array.isArray(body.values) ? body.values : [];
+      for (const value of values) {
+        const v = asObject(value);
+        const id = typeof v.id === 'string' || typeof v.id === 'number' ? String(v.id) : null;
+        const projectKey = asString(v.projectKey);
+        const projectName = asString(v.projectName);
+        if (id !== null && projectKey !== null && projectName !== null) desks.push({ id, projectKey, projectName });
+      }
+      if (body.isLastPage !== false || values.length === 0) break;
+      start += values.length;
+    }
+    return desks.sort((a, b) => a.projectName.localeCompare(b.projectName)).slice(0, SERVICE_DESK_LIMIT);
   }
 
   searchRequests(q: RequestSearch): Promise<CandidateView[]> {
@@ -138,10 +183,16 @@ export class LiveJiraJsm implements JiraJsmPort {
     return Promise.reject(new Error(NOT_IMPLEMENTED));
   }
 
-  createRelatesLink(bugKey: string, requestKey: string): Promise<void> {
-    void bugKey;
-    void requestKey;
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async createRelatesLink(bugKey: string, requestKey: string): Promise<void> {
+    await request(route`/rest/api/3/issueLink`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        type: { name: 'Relates' },
+        inwardIssue: { key: bugKey },
+        outwardIssue: { key: requestKey },
+      }),
+    });
   }
 
   /** The Organizations custom field id differs per site: found once, kept for 24 hours. */

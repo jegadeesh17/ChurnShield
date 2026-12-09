@@ -22,6 +22,9 @@ import fieldList from './fixtures/field-list.json';
 import bugFixture from './fixtures/issue-bug.json';
 import requestFixture from './fixtures/issue-bulkfetch.json';
 import jsmInfo from './fixtures/jsm-info-200.json';
+import slaNone from './fixtures/request-sla-none.json';
+import slaRunning from './fixtures/request-sla-running.json';
+import serviceDeskList from './fixtures/servicedesk-list.json';
 import { runJiraJsmContract } from './jira-jsm.contract';
 import { BUG_KEY, SCENARIOS, type ScenarioName } from './scenarios';
 
@@ -32,7 +35,10 @@ const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 /** Answers Jira REST paths from scenario data, in the shapes recorded in the fixtures. */
-function jiraFromScenario(data: FakeData, calls: string[] = []): (path: Route) => Promise<Response> {
+function jiraFromScenario(
+  data: FakeData,
+  calls: string[] = [],
+): (path: Route, init?: { method?: string; body?: string }) => Promise<Response> {
   const invisible = new Set(data.invisibleKeys ?? []);
   const issues = new Map(data.issues.map((i) => [i.key, i]));
   const links = data.links ?? [];
@@ -66,13 +72,47 @@ function jiraFromScenario(data: FakeData, calls: string[] = []): (path: Route) =
     return { ...requestTemplate, key: issue.key, fields };
   };
 
-  return async (path: Route) => {
+  const slaBody = (issue: FakeIssue): unknown => {
+    const sla = issue.sla ?? { kind: 'none' };
+    if (sla.kind === 'none') return slaNone;
+    const body = structuredClone(slaRunning);
+    const cycle = body.values[0].ongoingCycle;
+    if (sla.kind === 'breached') cycle.breached = true;
+    if (sla.kind === 'paused') cycle.paused = true;
+    if (sla.kind === 'running') cycle.breachTime.epochMillis = sla.breachAtMs;
+    return body;
+  };
+
+  return async (path: Route, init) => {
     const url = new URL(path.value, 'https://example.atlassian.net');
     calls.push(url.pathname);
     if (url.pathname === '/rest/servicedeskapi/info') {
       return data.jsmAvailable === false ? json({}, 404) : json(jsmInfo);
     }
     if (url.pathname === '/rest/api/3/field') return json(fieldList);
+    if (url.pathname === '/rest/servicedeskapi/servicedesk') {
+      const template = serviceDeskList.values[0];
+      const values = data.projects
+        .filter((p) => p.type === 'service_desk')
+        .map((p) => ({ ...template, id: p.serviceDeskId ?? p.key, projectKey: p.key, projectName: p.name }));
+      return json({ ...serviceDeskList, size: values.length, values });
+    }
+    if (url.pathname === '/rest/api/3/issueLink' && init?.method === 'POST') {
+      const sent = JSON.parse(init.body ?? '{}') as {
+        type: { name: string };
+        inwardIssue: { key: string };
+        outwardIssue: { key: string };
+      };
+      links.push({ from: sent.inwardIssue.key, to: sent.outwardIssue.key, type: sent.type.name });
+      return new Response(null, { status: 201 });
+    }
+    const slaMatch = /^\/rest\/servicedeskapi\/request\/([A-Z0-9_-]+)\/sla$/.exec(url.pathname);
+    if (slaMatch) {
+      const issue = issues.get(slaMatch[1]);
+      if (invisible.has(slaMatch[1])) return json({}, 403);
+      if (!issue) return json({}, 404);
+      return json(slaBody(issue));
+    }
     const match = /^\/rest\/api\/3\/issue\/([A-Z0-9_-]+)$/.exec(url.pathname);
     if (match) {
       const issue = issues.get(match[1]);
@@ -103,7 +143,86 @@ runJiraJsmContract('live adapter replaying fixtures', (scenario) => makeLive(sce
   'getJsmStatus',
   'getBug',
   'getRequests',
+  'getSla',
+  'listServiceDesks',
+  'createRelatesLink',
 ]);
+
+describe('getSla, listServiceDesks and createRelatesLink on the live adapter', () => {
+  it('getSla reads the request SLA path as the user and uses fetch time when breachTime is absent', async () => {
+    const calls: string[] = [];
+    const body = structuredClone(slaRunning);
+    const cycle = body.values[0].ongoingCycle as Record<string, unknown>;
+    delete cycle.breachTime;
+    hoisted.requestJira.mockImplementation(async (path: Route) => {
+      calls.push(path.value);
+      return json(body);
+    });
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => Date.UTC(2026, 11, 15, 10) });
+    expect(await live.getSla('ITS-1')).toEqual({
+      kind: 'running',
+      breachAtMs: Date.UTC(2026, 11, 15, 10) + 5_400_000,
+    });
+    expect(calls).toEqual(['/rest/servicedeskapi/request/ITS-1/sla']);
+  });
+
+  it('getSla maps 404 to NotVisibleError and 503 to TransientApiError', async () => {
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    hoisted.requestJira.mockResolvedValueOnce(json({}, 404)).mockResolvedValueOnce(json({}, 503));
+    await expect(live.getSla('ITS-1')).rejects.toBeInstanceOf(NotVisibleError);
+    await expect(live.getSla('ITS-1')).rejects.toBeInstanceOf(TransientApiError);
+  });
+
+  it('listServiceDesks sorts by project name', async () => {
+    hoisted.requestJira.mockResolvedValue(json(serviceDeskList));
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    expect(await live.listServiceDesks()).toEqual([
+      { id: '1', projectKey: 'SUP', projectName: 'Customer Support' },
+      { id: '2', projectKey: 'ITH', projectName: 'IT Help' },
+      { id: '3', projectKey: 'WKP', projectName: 'Workplace Services' },
+    ]);
+  });
+
+  it('listServiceDesks returns only the first 25 by project name, reading every page', async () => {
+    const desk = (n: number) => ({
+      ...serviceDeskList.values[0],
+      id: String(n),
+      projectKey: `P${n}`,
+      projectName: `Desk ${String(n).padStart(2, '0')}`,
+    });
+    const all = Array.from({ length: 30 }, (_, i) => desk(30 - i));
+    hoisted.requestJira.mockImplementation(async (path: Route) => {
+      const start = Number(new URL(path.value, 'https://example.atlassian.net').searchParams.get('start') ?? '0');
+      const values = all.slice(start, start + 20);
+      return json({ ...serviceDeskList, start, limit: 20, isLastPage: start + 20 >= all.length, values });
+    });
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    const desks = await live.listServiceDesks();
+    expect(desks).toHaveLength(25);
+    expect(desks[0].projectName).toBe('Desk 01');
+    expect(desks[24].projectName).toBe('Desk 25');
+  });
+
+  it('createRelatesLink posts a Relates link with the bug as inward and the request as outward (ADR-0009)', async () => {
+    hoisted.requestJira.mockResolvedValue(new Response(null, { status: 201 }));
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    await live.createRelatesLink('ENG-1', 'SUP-4');
+    const [path, init] = hoisted.requestJira.mock.calls[0] as [Route, { method: string; body: string }];
+    expect(path.value).toBe('/rest/api/3/issueLink');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({
+      type: { name: 'Relates' },
+      inwardIssue: { key: 'ENG-1' },
+      outwardIssue: { key: 'SUP-4' },
+    });
+  });
+
+  it('createRelatesLink maps 403 to NotVisibleError', async () => {
+    hoisted.requestJira.mockResolvedValue(json({}, 403));
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    await expect(live.createRelatesLink('ENG-1', 'SUP-4')).rejects.toBeInstanceOf(NotVisibleError);
+  });
+});
 
 describe('live adapter runs as the current user (AC-51)', () => {
   it('uses asUser for every call and never asApp', async () => {
