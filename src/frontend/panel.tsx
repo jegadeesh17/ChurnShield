@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import ForgeReconciler, { Button, Heading, Select, Stack, Text } from '@forge/react';
+import ForgeReconciler, { Button, Heading, Select, Stack, Text, Textfield } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
 const PROBES = [
   { label: 'ping', value: 'ping' },
   { label: 'jsmInfo', value: 'jsmInfo' },
+  { label: 'sla', value: 'sla' },
 ];
 
 const App = () => {
   const [issueKey, setIssueKey] = useState<string | null>(null);
   const [probe, setProbe] = useState<string>('ping');
+  const [argument, setArgument] = useState<string>('');
   const [result, setResult] = useState<string>('');
 
   useEffect(() => {
@@ -18,7 +20,7 @@ const App = () => {
 
   const run = async () => {
     setResult('running');
-    setResult((await invoke('spikeProbe', { probe })) as string);
+    setResult((await invoke('spikeProbe', { probe: argument ? `${probe} ${argument}` : probe })) as string);
   };
 
   return (
@@ -30,6 +32,10 @@ const App = () => {
         options={PROBES}
         defaultValue={PROBES[0]}
         onChange={(o: { value: string }) => setProbe(o.value)}
+      />
+      <Textfield
+        placeholder="Probe argument (for example a request key)"
+        onChange={(e) => setArgument(String((e.target as { value?: string }).value ?? ''))}
       />
       <Button onClick={run}>Run</Button>
       <Text>{`Result: ${result}`}</Text>

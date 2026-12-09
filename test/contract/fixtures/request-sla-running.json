@@ -1,0 +1,50 @@
+{
+  "size": 1,
+  "start": 0,
+  "limit": 50,
+  "isLastPage": true,
+  "_links": {
+    "self": "https://example.atlassian.net/rest/servicedeskapi/request/ITS-1/sla",
+    "base": "https://example.atlassian.net",
+    "context": ""
+  },
+  "values": [
+    {
+      "id": "4",
+      "name": "Time to review normal change",
+      "_links": {
+        "self": "https://example.atlassian.net/rest/servicedeskapi/request/ITS-1/sla/4"
+      },
+      "completedCycles": [],
+      "ongoingCycle": {
+        "startTime": {
+          "iso8601": "2026-12-15T08:00:00+0000",
+          "jira": "2026-12-15T08:00:00.000+0000",
+          "friendly": "15/Dec/26 8:00 AM",
+          "epochMillis": 1797321600000
+        },
+        "breachTime": {
+          "iso8601": "2026-12-15T11:30:00+0000",
+          "jira": "2026-12-15T11:30:00.000+0000",
+          "friendly": "15/Dec/26 11:30 AM",
+          "epochMillis": 1797334200000
+        },
+        "breached": false,
+        "paused": false,
+        "withinCalendarHours": true,
+        "goalDuration": {
+          "millis": 12600000,
+          "friendly": "3h 30m"
+        },
+        "elapsedTime": {
+          "millis": 7200000,
+          "friendly": "2h"
+        },
+        "remainingTime": {
+          "millis": 5400000,
+          "friendly": "1h 30m"
+        }
+      }
+    }
+  ]
+}

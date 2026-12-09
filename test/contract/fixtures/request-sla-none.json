@@ -1,0 +1,45 @@
+{
+  "size": 4,
+  "start": 0,
+  "limit": 50,
+  "isLastPage": true,
+  "_links": {
+    "self": "https://example.atlassian.net/rest/servicedeskapi/request/ITS-2/sla",
+    "base": "https://example.atlassian.net",
+    "context": ""
+  },
+  "values": [
+    {
+      "id": "1",
+      "name": "Time to approval",
+      "_links": {
+        "self": "https://example.atlassian.net/rest/servicedeskapi/request/ITS-2/sla/1"
+      },
+      "completedCycles": []
+    },
+    {
+      "id": "2",
+      "name": "Time to close after resolution",
+      "_links": {
+        "self": "https://example.atlassian.net/rest/servicedeskapi/request/ITS-2/sla/2"
+      },
+      "completedCycles": []
+    },
+    {
+      "id": "3",
+      "name": "Time to first response",
+      "_links": {
+        "self": "https://example.atlassian.net/rest/servicedeskapi/request/ITS-2/sla/3"
+      },
+      "completedCycles": []
+    },
+    {
+      "id": "5",
+      "name": "Time to resolution",
+      "_links": {
+        "self": "https://example.atlassian.net/rest/servicedeskapi/request/ITS-2/sla/5"
+      },
+      "completedCycles": []
+    }
+  ]
+}
