@@ -1,8 +1,6 @@
 import Resolver from '@forge/resolver';
 
-const panel = new Resolver();
-panel.define('getImpact', () => ({ stub: true }));
-export const panelHandler = panel.getDefinitions();
+export { panelHandler } from './resolvers/panel';
 
 const admin = new Resolver();
 admin.define('getSeedStatus', () => ({ stub: true }));
