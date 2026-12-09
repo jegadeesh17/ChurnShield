@@ -42,7 +42,20 @@ async function probe(payload: unknown, secondArg: unknown): Promise<Record<strin
 }
 
 export const findCandidatesProbe = (payload: unknown, second?: unknown) => probe(payload, second);
-export const getDraftContextProbe = (payload: unknown, second?: unknown) => probe(payload, second);
+/** Temporary S9 probe: returns only summary and status of the bug, nothing else. */
+export const getDraftContextProbe = async (payload: unknown) => {
+  const p = (payload ?? {}) as { bugKey?: unknown };
+  const bugKey = typeof p.bugKey === 'string' && KEY.test(p.bugKey) ? p.bugKey : null;
+  if (!bugKey) return { error: 'A bug key is required.' };
+  try {
+    const response = await api.asUser().requestJira(route`/rest/api/3/issue/${bugKey}?fields=summary,status`);
+    if (!response.ok) return { error: 'Could not read the bug.' };
+    const body = (await response.json()) as { fields?: { summary?: string; status?: { name?: string } } };
+    return { summary: body.fields?.summary ?? '', status: body.fields?.status?.name ?? '' };
+  } catch {
+    return { error: 'Could not read the bug.' };
+  }
+};
 
 /** Temporary probe for the link-requests confirmation check: echoes the received keys, creates no link. */
 export const linkRequestsProbe = async (payload: unknown) => {
