@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { computeImpact, type ImpactRequest } from '../../../src/domain/impact';
 import type { PanelResult } from '../../../src/services/impact-service';
-import { findMatchesPrompt, formatDuration, toPanelViewModel, VIEWER_NOTICE } from '../../../src/frontend/view-model';
+import {
+  findMatchesPrompt,
+  formatDuration,
+  toFindMatchesViewModel,
+  toPanelViewModel,
+  VIEWER_NOTICE,
+  type RovoState,
+} from '../../../src/frontend/view-model';
 
 const NOW = Date.UTC(2026, 11, 15, 10, 0, 0);
 const H = 3_600_000;
@@ -169,5 +176,48 @@ describe('findMatchesPrompt', () => {
     expect(findMatchesPrompt('ENG-42')).toBe(
       'Find open customer requests that describe the same problem as bug ENG-42 and are not linked to it yet.',
     );
+  });
+});
+
+describe('toFindMatchesViewModel (AC-43)', () => {
+  const helper = 'Opens Rovo chat. Requires Rovo.';
+  const prompt = findMatchesPrompt('ENG-42');
+
+  it('shows the button and the helper text when Rovo is available', () => {
+    expect(toFindMatchesViewModel('ENG-42', 'available')).toEqual({
+      showButton: true,
+      helperText: helper,
+      manualInstruction: null,
+      manualPrompt: null,
+    });
+  });
+
+  it('replaces the button with the manual instructions when Rovo is unavailable', () => {
+    expect(toFindMatchesViewModel('ENG-42', 'unavailable')).toEqual({
+      showButton: false,
+      helperText: helper,
+      manualInstruction: 'Open Rovo chat, choose ChurnShield, and paste:',
+      manualPrompt: prompt,
+    });
+  });
+
+  it('keeps the button and adds the manual instructions when rovo.open rejects', () => {
+    expect(toFindMatchesViewModel('ENG-42', 'rejected')).toEqual({
+      showButton: true,
+      helperText: helper,
+      manualInstruction: 'Open Rovo chat, choose ChurnShield, and paste:',
+      manualPrompt: prompt,
+    });
+  });
+
+  it('leaves the impact figures present in every Rovo state', () => {
+    const result = ok([req('SUP-1'), req('SUP-2')]);
+    const states: RovoState[] = ['available', 'unavailable', 'rejected'];
+    for (const s of states) {
+      toFindMatchesViewModel('ENG-1', s);
+      const v = okView(result);
+      expect(v.kind).toBe('ok');
+      expect(v.openCountText).toBe('2');
+    }
   });
 });

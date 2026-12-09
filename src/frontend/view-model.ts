@@ -103,3 +103,23 @@ export const ROVO_MANUAL_INSTRUCTION = 'Open Rovo chat, choose ChurnShield, and 
 export function findMatchesPrompt(bugKey: string): string {
   return `Find open customer requests that describe the same problem as bug ${bugKey} and are not linked to it yet.`;
 }
+
+export type RovoState = 'available' | 'unavailable' | 'rejected';
+
+export interface FindMatchesViewModel {
+  showButton: boolean;
+  helperText: string;
+  manualInstruction: string | null;
+  manualPrompt: string | null;
+}
+
+/** Rovo availability never affects the impact figures (AC-43). */
+export function toFindMatchesViewModel(bugKey: string, rovoState: RovoState): FindMatchesViewModel {
+  const manual = rovoState !== 'available';
+  return {
+    showButton: rovoState !== 'unavailable',
+    helperText: ROVO_HELPER_TEXT,
+    manualInstruction: manual ? ROVO_MANUAL_INSTRUCTION : null,
+    manualPrompt: manual ? findMatchesPrompt(bugKey) : null,
+  };
+}

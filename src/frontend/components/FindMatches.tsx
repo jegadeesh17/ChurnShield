@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Button, CodeBlock, Stack, Text } from '@forge/react';
 import { rovo, view } from '@forge/bridge';
-import { FIND_MATCHES_LABEL, ROVO_HELPER_TEXT, ROVO_MANUAL_INSTRUCTION, findMatchesPrompt } from '../view-model';
+import { FIND_MATCHES_LABEL, findMatchesPrompt, toFindMatchesViewModel, type RovoState } from '../view-model';
 
 export const FindMatches = () => {
   const [bugKey, setBugKey] = useState<string | null>(null);
-  const [manual, setManual] = useState(false);
+  const [rovoState, setRovoState] = useState<RovoState>('available');
 
   useEffect(() => {
     void view
@@ -15,29 +15,40 @@ export const FindMatches = () => {
         setBugKey(typeof key === 'string' ? key : null);
       })
       .catch(() => setBugKey(null));
+    void rovo
+      .isEnabled()
+      .then((enabled) => setRovoState(enabled ? 'available' : 'unavailable'))
+      .catch(() => setRovoState('unavailable'));
   }, []);
 
   if (bugKey === null) return null;
-  const prompt = findMatchesPrompt(bugKey);
+  const vm = toFindMatchesViewModel(bugKey, rovoState);
 
   const open = async () => {
     try {
-      await rovo.open({ type: 'forge', agentKey: 'churnshield-agent', agentName: 'ChurnShield', prompt });
+      await rovo.open({
+        type: 'forge',
+        agentKey: 'churnshield-agent',
+        agentName: 'ChurnShield',
+        prompt: findMatchesPrompt(bugKey),
+      });
     } catch {
-      setManual(true);
+      setRovoState('rejected');
     }
   };
 
   return (
     <Stack space="space.100">
-      <Button appearance="primary" onClick={() => void open()}>
-        {FIND_MATCHES_LABEL}
-      </Button>
-      <Text>{ROVO_HELPER_TEXT}</Text>
-      {manual ? (
+      {vm.showButton ? (
+        <Button appearance="primary" onClick={() => void open()}>
+          {FIND_MATCHES_LABEL}
+        </Button>
+      ) : null}
+      <Text>{vm.helperText}</Text>
+      {vm.manualInstruction !== null ? (
         <Stack space="space.050">
-          <Text>{ROVO_MANUAL_INSTRUCTION}</Text>
-          <CodeBlock text={prompt} language="text" showLineNumbers={false} />
+          <Text>{vm.manualInstruction}</Text>
+          <CodeBlock text={vm.manualPrompt ?? findMatchesPrompt(bugKey)} language="text" showLineNumbers={false} />
         </Stack>
       ) : null}
     </Stack>
