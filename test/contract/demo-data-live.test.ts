@@ -14,10 +14,11 @@ vi.mock('@forge/api', async (importOriginal) => {
 });
 
 import api, { type Route } from '@forge/api';
-import { LiveDemoData } from '../../src/adapters/live/demo-data-live';
+import { LiveDemoData, jqlString } from '../../src/adapters/live/demo-data-live';
 import { ApiError, NotVisibleError } from '../../src/ports/jira-jsm';
 import { MemoryStore } from '../../src/storage/kv';
 import fieldList from './fixtures/field-list.json';
+import issueSeedEvidence from './fixtures/issue-seed-evidence.json';
 import issueProperties from './fixtures/issue-properties.json';
 import organizationCreate from './fixtures/organization-create.json';
 import requestCreate from './fixtures/request-create.json';
@@ -25,6 +26,8 @@ import { runDemoDataContract } from './demo-data.contract';
 
 const ORG_FIELD = 'customfield_10002';
 const SERVICE_DESK_ID = '1';
+/** 2026-12-15T10:00:00Z in the form Jira returns. */
+const CREATED = '2026-12-15T05:00:00.000-0500';
 
 type Init = { method?: string; body?: string; headers?: Record<string, string> };
 interface MockIssue {
@@ -35,6 +38,7 @@ interface MockIssue {
   labels: string[];
   orgIds: string[];
   property?: unknown;
+  created: string;
 }
 
 const json = (body: unknown, status = 200): Response =>
@@ -49,6 +53,9 @@ interface MockOptions {
   requestTypes?: { id: string; required: string[] }[];
   issueTypes?: { id: string; name: string; subtask: boolean }[];
   priorities?: string[];
+  searchPageSize?: number;
+  organizationUsers?: Record<string, number>;
+  userPageSize?: number;
 }
 
 /** A small stateful Jira that answers the write paths recorded in the S8 fixtures. */
@@ -82,6 +89,7 @@ function jiraWithWrites(options: MockOptions = {}) {
       priority,
       labels: [],
       orgIds: [],
+      created: CREATED,
     };
     issues.set(issue.key, issue);
     return issue;
@@ -126,6 +134,10 @@ function jiraWithWrites(options: MockOptions = {}) {
     if (issueMatch) {
       const issue = issues.get(issueMatch[1]);
       if (!issue) return json({}, 404);
+      if (method === 'DELETE') {
+        issues.delete(issue.key);
+        return noContent();
+      }
       if (method === 'PUT') {
         const sent = body as { update?: { labels: { add: string }[] }; fields?: Record<string, number[]> };
         issue.labels.push(...(sent.update?.labels.map((l) => l.add) ?? []));
@@ -138,15 +150,21 @@ function jiraWithWrites(options: MockOptions = {}) {
         fields: {
           summary: issue.summary,
           priority: issue.priority ? { name: issue.priority } : null,
-          project: { key: issue.projectKey, projectTypeKey: project?.projectTypeKey },
+          project: { ...issueSeedEvidence.fields.project, key: issue.projectKey, projectTypeKey: project?.projectTypeKey },
           issuelinks: [],
           status: { name: 'Open', statusCategory: { key: 'new' } },
-          reporter: { accountId: 'fixture-account-1', displayName: 'Fixture Admin' },
+          reporter: issueSeedEvidence.fields.reporter,
+          created: issue.created,
           [ORG_FIELD]: issue.orgIds.map((id) => ({ id, name: orgs.get(id) ?? '' })),
         },
       });
     }
     const propertyMatch = /^\/rest\/api\/3\/issue\/([A-Z0-9_]+-\d+)\/properties\/churnshield-seed$/.exec(p);
+    if (propertyMatch && method === 'GET') {
+      const issue = issues.get(propertyMatch[1]);
+      if (!issue || issue.property === undefined) return json({}, 404);
+      return json({ key: 'churnshield-seed', value: issue.property });
+    }
     if (propertyMatch && method === 'PUT') {
       const issue = issues.get(propertyMatch[1]);
       if (!issue) return json({}, 404);
@@ -154,6 +172,38 @@ function jiraWithWrites(options: MockOptions = {}) {
       return json(issueProperties, 200);
     }
 
+    if (p === '/rest/api/3/search/jql' && method === 'POST') {
+      const search = body as { jql: string; nextPageToken?: string };
+      const matches = [...issues.values()].filter((issue) =>
+        search.jql.includes('labels = "churnshield-demo"')
+          ? issue.labels.includes('churnshield-demo')
+          : search.jql.includes('project = "' + issue.projectKey + '"'),
+      );
+      const size = options.searchPageSize ?? matches.length;
+      const from = Number(search.nextPageToken ?? '0');
+      const page = matches.slice(from, from + Math.max(size, 1));
+      return json({
+        issues: page.map((i) => ({ key: i.key, fields: { summary: i.summary, created: i.created } })),
+        ...(from + page.length < matches.length ? { nextPageToken: String(from + page.length) } : {}),
+      });
+    }
+    const orgMatch = /^\/rest\/servicedeskapi\/organization\/(\d+)$/.exec(p);
+    if (orgMatch && method === 'DELETE') {
+      if (!orgs.has(orgMatch[1])) return json({}, 404);
+      orgs.delete(orgMatch[1]);
+      return noContent();
+    }
+    const orgUsersMatch = /^\/rest\/servicedeskapi\/organization\/(\d+)\/user$/.exec(p);
+    if (orgUsersMatch) {
+      if (!orgs.has(orgUsersMatch[1])) return json({}, 404);
+      const total = options.organizationUsers?.[orgUsersMatch[1]] ?? 0;
+      const size = options.userPageSize ?? Math.max(total, 1);
+      const start = Number(url.searchParams.get('start') ?? '0');
+      const values = Array.from({ length: Math.max(0, Math.min(size, total - start)) }, (_, n) => ({
+        accountId: 'fixture-account-' + String(start + n + 2),
+      }));
+      return json({ start, isLastPage: start + values.length >= total, values });
+    }
     if (p === '/rest/servicedeskapi/organization' && method === 'POST') {
       const id = String(nextOrg);
       nextOrg += 1;
@@ -216,19 +266,8 @@ beforeEach(() => {
   vi.mocked(api.asUser).mockClear();
 });
 
-runDemoDataContract('live adapter replaying fixtures', () => makeLive().live, [
-  'isSiteAdmin',
-  'listCreatableProjects',
-  'findRequestType',
-  'findBugIssueType',
-  'findPriority',
-  'createBug',
-  'createRequest',
-  'setSeedMarkers',
-  'createOrganization',
-  'addPublicComment',
-  'moveToWaitingForCustomer',
-]);
+runDemoDataContract('live adapter replaying fixtures', () => makeLive().live);
+
 
 const seedRequest = (live: LiveDemoData, summary = 'Seeded request') =>
   live.createRequest({ serviceDeskId: SERVICE_DESK_ID, requestTypeId: 'rt-1', summary, description: 'text' });
@@ -247,6 +286,12 @@ describe('live DemoDataPort runs as the current user (AC-51)', () => {
     await live.setSeedMarkers(key, { seedId: 's1', itemId: 'L1', organizationId: org.id });
     await live.addPublicComment(key, 'Thanks, we are investigating.');
     await live.moveToWaitingForCustomer(key);
+    await live.readSeedEvidence(key);
+    await live.findBySeedLabel();
+    await live.findBySummary('SUP', 'Seeded request', 0);
+    await live.countOrganizationUsers(org.id);
+    await live.deleteOrganization(org.id);
+    await live.deleteIssue(key);
     expect(hoisted.requestJira.mock.calls.length).toBeGreaterThan(10);
     expect(vi.mocked(api.asUser)).toHaveBeenCalledTimes(hoisted.requestJira.mock.calls.length);
     expect(hoisted.asApp).not.toHaveBeenCalled();
@@ -425,14 +470,102 @@ describe('writes', () => {
   });
 });
 
-describe('methods left for the next part', () => {
-  it('reject with "not implemented"', async () => {
-    const { live } = makeLive();
-    await expect(live.readSeedEvidence('SUP-1')).rejects.toThrow('not implemented');
-    await expect(live.findBySeedLabel()).rejects.toThrow('not implemented');
-    await expect(live.findBySummary('SUP', 'x', 0)).rejects.toThrow('not implemented');
-    await expect(live.countOrganizationUsers('1')).rejects.toThrow('not implemented');
-    await expect(live.deleteOrganization('1')).rejects.toThrow('not implemented');
-    await expect(live.deleteIssue('SUP-1')).rejects.toThrow('not implemented');
+describe('read-back and deletion', () => {
+  it('readSeedEvidence reads the issue fields and the seed property', async () => {
+    const { live, calls } = makeLive();
+    const key = await seedRequest(live);
+    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'L1' });
+    calls.length = 0;
+    expect(await live.readSeedEvidence(key)).toEqual({
+      property: { seedId: 'seed-1', itemId: 'L1' },
+      reporterAccountId: 'fixture-account-1',
+      created: '2026-12-15T10:00:00.000Z',
+      projectKey: 'SUP',
+    });
+    expect(calls.map((c) => c.path)).toEqual([
+      '/rest/api/3/issue/' + key + '?fields=reporter%2Ccreated%2Cproject',
+      '/rest/api/3/issue/' + key + '/properties/churnshield-seed',
+    ]);
+  });
+
+  it('readSeedEvidence ignores a property that lacks the seed and item ids', async () => {
+    const { live, issues } = makeLive();
+    const key = await seedRequest(live);
+    const issue = issues.get(key);
+    if (issue) issue.property = { seedId: 5 };
+    expect((await live.readSeedEvidence(key)).property).toBeUndefined();
+  });
+
+  it('findBySeedLabel searches the label and follows every result page', async () => {
+    const { live, calls } = makeLive({ searchPageSize: 1 });
+    const a = await seedRequest(live, 'A');
+    const b = await seedRequest(live, 'B');
+    await seedRequest(live, 'Unmarked');
+    await live.setSeedMarkers(a, { seedId: 's', itemId: 'L1' });
+    await live.setSeedMarkers(b, { seedId: 's', itemId: 'L2' });
+    calls.length = 0;
+    expect(await live.findBySeedLabel()).toEqual([a, b]);
+    const searches = calls.filter((c) => c.path === '/rest/api/3/search/jql');
+    expect(searches).toHaveLength(2);
+    expect((searches[0].body as { jql: string }).jql).toBe('labels = "churnshield-demo"');
+  });
+
+  it('findBySummary builds the recovery query and keeps only exact summaries created since the cutoff', async () => {
+    const { live, calls } = makeLive();
+    const key = await seedRequest(live, 'Exact summary');
+    await seedRequest(live, 'Exact summary and more');
+    calls.length = 0;
+    const since = Date.UTC(2026, 11, 15, 9, 59);
+    expect(await live.findBySummary('SUP', 'Exact summary', since)).toEqual([key]);
+    expect((calls[0].body as { jql: string }).jql).toBe(
+      'project = "SUP" AND reporter = currentUser() AND summary ~ "\\"Exact summary\\"" AND created >= "2026-12-14"',
+    );
+    expect(await live.findBySummary('SUP', 'Exact summary', Date.UTC(2026, 11, 15, 10, 1))).toEqual([]);
+  });
+
+  it('findBySummary quotes a summary containing a double quote or a backslash', async () => {
+    const { live, calls } = makeLive();
+    await live.findBySummary('SUP', 'Say "hi" \\ now', 0);
+    const jql = (calls[0].body as { jql: string }).jql;
+    // The phrase "Say \"hi\" \\ now" is itself escaped once more as a JQL string.
+    expect(jql).toContain(String.raw`summary ~ "\"Say \\\"hi\\\" \\\\ now\""`);
+  });
+
+  it('jqlString escapes quotes and backslashes so the literal stays closed', () => {
+    for (const value of ['plain', 'a"b', 'a\\b', '"', '\\"', 'line\nbreak', '\\\\"x"\\']) {
+      const literal = jqlString(value);
+      expect(literal.startsWith('"') && literal.endsWith('"')).toBe(true);
+      const inner = literal.slice(1, -1);
+      // Every quote inside is preceded by an odd run of backslashes, so none ends the literal early.
+      expect(/(?<!\\)(?:\\\\)*"/.test(inner)).toBe(false);
+      const decoded = inner.replace(/\\(.)/g, '$1');
+      expect(decoded).toBe(value.replace(/[\u0000-\u001f]/g, ' '));
+    }
+  });
+
+  it('countOrganizationUsers counts every page and is 0 for an organization without users', async () => {
+    const { live } = makeLive({ organizationUsers: { '4': 5 }, userPageSize: 2 });
+    const org = await live.createOrganization('Acme Analytics [demo]', SERVICE_DESK_ID);
+    expect(await live.countOrganizationUsers(org.id)).toBe(5);
+    const empty = await live.createOrganization('Globex Retail [demo]', SERVICE_DESK_ID);
+    expect(await live.countOrganizationUsers(empty.id)).toBe(0);
+  });
+
+  it('deleteOrganization sends DELETE with the JSON headers', async () => {
+    const { live, calls, orgs } = makeLive();
+    const org = await live.createOrganization('Acme Analytics [demo]', SERVICE_DESK_ID);
+    await live.deleteOrganization(org.id);
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/rest/servicedeskapi/organization/' + org.id });
+    const init = hoisted.requestJira.mock.calls.at(-1)?.[1] as Init;
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json', Accept: 'application/json' });
+    expect(orgs.has(org.id)).toBe(false);
+  });
+
+  it('deleteIssue sends DELETE without the deleteSubtasks parameter', async () => {
+    const { live, calls, issues } = makeLive();
+    const key = await seedRequest(live);
+    await live.deleteIssue(key);
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/rest/api/3/issue/' + key });
+    expect(issues.has(key)).toBe(false);
   });
 });

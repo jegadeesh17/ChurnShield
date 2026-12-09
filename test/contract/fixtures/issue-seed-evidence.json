@@ -1,0 +1,18 @@
+{
+  "id": "10101",
+  "key": "ENG-101",
+  "fields": {
+    "created": "2026-12-09T13:48:01.000-0500",
+    "reporter": {
+      "accountId": "fixture-account-1",
+      "displayName": "Fixture Admin",
+      "active": true
+    },
+    "project": {
+      "id": "10000",
+      "key": "ENG",
+      "name": "Engineering",
+      "projectTypeKey": "software"
+    }
+  }
+}

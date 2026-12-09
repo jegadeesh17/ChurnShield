@@ -20,7 +20,7 @@ const PROJECT_PAGE_SIZE = 50;
 const ORGANIZATION_PAGE_SIZE = 50;
 const MAX_PAGES = 10;
 const REQUEST_TYPE_LIMIT = 50;
-const NOT_IMPLEMENTED = 'not implemented';
+const SEARCH_PAGE_SIZE = 100;
 
 interface JsonObject {
   [key: string]: unknown;
@@ -64,6 +64,48 @@ const put = (body: unknown) => ({
   body: JSON.stringify(body),
 });
 
+/** A JQL string literal: backslashes and double quotes escaped, control characters turned into spaces. */
+export function jqlString(value: string): string {
+  return `"${jqlEscape(value)}"`;
+}
+
+function jqlEscape(value: string): string {
+  return value.replace(/[\u0000-\u001f]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/** Jira timestamps end in +hhmm; normalise to ISO or null when unreadable. */
+function toIsoTime(value: string | null): string | null {
+  if (value === null) return null;
+  const ms = Date.parse(value.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
+/** A day-precise lower bound (UTC date, one day earlier) that holds in every user time zone. */
+const dayBefore = (ms: number): string => new Date(ms - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+interface FoundIssue {
+  key: string;
+  fields: JsonObject;
+}
+
+async function searchIssues(jql: string, fields: string[]): Promise<FoundIssue[]> {
+  const found: FoundIssue[] = [];
+  let nextPageToken: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const response = await request(
+      route`/rest/api/3/search/jql`,
+      post({ jql, fields, maxResults: SEARCH_PAGE_SIZE, ...(nextPageToken ? { nextPageToken } : {}) }),
+    );
+    const body = await readObject(response);
+    for (const entry of asArray(body.issues).map(asObject)) {
+      const key = asString(entry.key);
+      if (key !== null) found.push({ key, fields: asObject(entry.fields) });
+    }
+    nextPageToken = asString(body.nextPageToken) ?? undefined;
+    if (nextPageToken === undefined) break;
+  }
+  return found;
+}
 /**
  * Live seeder write surface. Extends the read adapter so one object satisfies
  * DemoDataPort & JiraJsmPort. Every call runs as the current user.
@@ -261,35 +303,75 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     return true;
   }
 
-  // Implemented in the next part of the live DemoDataPort.
-  readSeedEvidence(key: string): Promise<SeedEvidence> {
-    void key;
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async readSeedEvidence(key: string): Promise<SeedEvidence> {
+    const issue = await readObject(
+      await request(route`/rest/api/3/issue/${key}?fields=${'reporter,created,project'}`),
+    );
+    const fields = asObject(issue.fields);
+    const projectKey = asString(asObject(fields.project).key);
+    const created = toIsoTime(asString(fields.created));
+    if (projectKey === null || created === null) throw new TransientApiError('unreadable response');
+    const response = await request(route`/rest/api/3/issue/${key}/properties/${SEED_PROPERTY}`, {
+      headers: JSON_HEADERS,
+      passStatuses: [404],
+    });
+    let property: SeedEvidence['property'];
+    if (response.ok) {
+      const value = asObject((await readObject(response)).value);
+      const seedId = asString(value.seedId);
+      const itemId = asString(value.itemId);
+      if (seedId !== null && itemId !== null) property = { seedId, itemId };
+    }
+    return {
+      property,
+      reporterAccountId: asString(asObject(fields.reporter).accountId),
+      created,
+      projectKey,
+    };
   }
 
-  findBySeedLabel(): Promise<string[]> {
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async findBySeedLabel(): Promise<string[]> {
+    const issues = await searchIssues(`labels = ${jqlString(SEED_LABEL)}`, ['summary']);
+    return issues.map((i) => i.key);
   }
 
-  findBySummary(projectKey: string, summary: string, createdSinceMs: number): Promise<string[]> {
-    void projectKey;
-    void summary;
-    void createdSinceMs;
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async findBySummary(projectKey: string, summary: string, createdSinceMs: number): Promise<string[]> {
+    // The text search is fuzzy and the date bound is day-precise, so the exact checks are made on the results.
+    const jql =
+      `project = ${jqlString(projectKey)} AND reporter = currentUser()` +
+      ` AND summary ~ ${jqlString(`"${jqlEscape(summary)}"`)} AND created >= ${jqlString(dayBefore(createdSinceMs))}`;
+    const issues = await searchIssues(jql, ['summary', 'created']);
+    return issues
+      .filter((i) => i.fields.summary === summary && Date.parse(toIsoTime(asString(i.fields.created)) ?? '') >= createdSinceMs)
+      .map((i) => i.key);
   }
 
-  countOrganizationUsers(organizationId: string): Promise<number> {
-    void organizationId;
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async countOrganizationUsers(organizationId: string): Promise<number> {
+    let start = 0;
+    let count = 0;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const response = await request(
+        route`/rest/servicedeskapi/organization/${organizationId}/user?start=${start}&limit=${ORGANIZATION_PAGE_SIZE}`,
+        { headers: JSON_HEADERS },
+      );
+      const body = await readObject(response);
+      const values = asArray(body.values);
+      count += values.length;
+      if (body.isLastPage !== false || values.length === 0) break;
+      start += values.length;
+    }
+    return count;
   }
 
-  deleteOrganization(organizationId: string): Promise<void> {
-    void organizationId;
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async deleteOrganization(organizationId: string): Promise<void> {
+    // The endpoint answers 415 without the JSON headers.
+    await request(route`/rest/servicedeskapi/organization/${organizationId}`, {
+      method: 'DELETE',
+      headers: JSON_HEADERS,
+    });
   }
 
-  deleteIssue(key: string): Promise<void> {
-    void key;
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async deleteIssue(key: string): Promise<void> {
+    await request(route`/rest/api/3/issue/${key}`, { method: 'DELETE' });
   }
 }
