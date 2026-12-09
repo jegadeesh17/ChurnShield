@@ -370,7 +370,7 @@ async function probeSeedDeleteCheck(argument: string): Promise<string> {
     const org = await api.asUser().requestJira(route`/rest/servicedeskapi/organization/${orgId}`, { headers: JSON_HEADERS });
     const orgBody = org.ok ? await readJson(org) : null;
     if (orgBody?.name === SPIKE_ORG) {
-      const del = await api.asUser().requestJira(route`/rest/servicedeskapi/organization/${orgId}`, { method: 'DELETE' });
+      const del = await api.asUser().requestJira(route`/rest/servicedeskapi/organization/${orgId}`, { method: 'DELETE', headers: JSON_HEADERS });
       out.push(`delete organization ${orgId} ${del.status}`);
     } else {
       out.push(`organization ${orgId} skipped (get ${org.status})`);
