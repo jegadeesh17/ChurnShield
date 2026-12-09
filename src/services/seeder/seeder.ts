@@ -1,5 +1,5 @@
 import type { DemoDataPort } from '../../ports/demo-data';
-import type { JiraJsmPort, ServiceDesk } from '../../ports/jira-jsm';
+import { TransientApiError, type JiraJsmPort, type ServiceDesk } from '../../ports/jira-jsm';
 import {
   MESSAGES,
   NO_ENGINEERING_PROJECT,
@@ -15,6 +15,7 @@ import {
 } from '../../shared/messages';
 import { STEP_BUDGET_MS } from '../../config';
 import { logEvent } from '../../shared/log';
+import { createImpactService } from '../impact-service';
 import type { KeyValueStore } from '../../storage/kv';
 import { BUG_ITEM_ID, DATASET, ORGANIZATION_NAMES } from './dataset';
 import {
@@ -114,6 +115,7 @@ class BlockedError extends Error {}
 
 const BUG_PRIORITY_NAMES = ['Low', 'Lowest', 'Minor', 'Trivial'] as const;
 const linkItemId = (datasetId: string): string => `link:${datasetId}`;
+const SHAPING_COMMENT = 'Thanks, we are investigating.';
 /** How far before an item's recorded start a recovered issue may have been created (clock and index slack). */
 const RECOVERY_LOOKBACK_MS = 60_000;
 
@@ -370,12 +372,72 @@ export function createSeeder(d: SeederDeps): Seeder {
       return { complete: true, count };
     }
 
-    const phases: { name: LoadPhase; run: () => Promise<PhaseResult> }[] = [
-      { name: 'organizations', run: organizations },
-      { name: 'bug', run: bug },
-      { name: 'requests', run: requests },
-      { name: 'markers', run: markers },
-      { name: 'links', run: links },
+    /** Best effort: nudges two SLA clocks. A failure is recorded as unresolved and never fails the load. */
+    async function shaping(): Promise<PhaseResult> {
+      const steps: { id: string; targetId: string; run: (key: string) => Promise<unknown> }[] = [
+        { id: 'shape:comment:L6', targetId: 'L6', run: (key) => d.port.addPublicComment(key, SHAPING_COMMENT) },
+        { id: 'shape:waiting:L4', targetId: 'L4', run: (key) => d.port.moveToWaitingForCustomer(key) },
+      ];
+      let count = 0;
+      for (const step of steps) {
+        const existing = ledger.items[step.id];
+        if (existing) {
+          if (existing.state === 'creating') {
+            // An interrupted call may or may not have landed; never repeat it.
+            move(step.id, 'unresolved');
+            await persist();
+          }
+          continue;
+        }
+        const target = ledger.items[step.targetId];
+        if (!target?.key || target.state === 'unresolved') continue;
+        if (overBudget()) return { complete: false, count };
+        add(step.id, 'shaping');
+        await persist();
+        try {
+          await step.run(target.key);
+          move(step.id, 'created');
+          move(step.id, 'marked');
+          move(step.id, 'done');
+          count++;
+        } catch {
+          move(step.id, 'unresolved');
+        }
+        await persist();
+      }
+      return { complete: true, count };
+    }
+
+    /** Reads the seeded bug's impact as the user and stores the SLA states it shows. */
+    async function observe(): Promise<PhaseResult> {
+      if (ledger.observedSla || isUnresolved(BUG_ITEM_ID)) return { complete: true, count: 0 };
+      const panel = await createImpactService({ port: d.port, clock: d.clock }).getPanel(keyOf(BUG_ITEM_ID));
+      if (panel.state === 'error') throw new TransientApiError();
+      if (panel.state !== 'ok') return { complete: true, count: 0 };
+      const { impact } = panel;
+      ledger = {
+        ...ledger,
+        observedSla: {
+          breached: impact.breachedCount,
+          nearBreach: impact.nearBreachCount,
+          onTrack: impact.rows.filter((r) => r.slaLabel === 'on track').length,
+          paused: impact.pausedCount,
+          noSla: impact.noSlaCount,
+        },
+        updatedAtMs: d.clock(),
+      };
+      await persist();
+      return { complete: true, count: 1 };
+    }
+
+    const phases: { name: LoadPhase; run: () => Promise<PhaseResult>; log: boolean }[] = [
+      { name: 'organizations', run: organizations, log: true },
+      { name: 'bug', run: bug, log: true },
+      { name: 'requests', run: requests, log: true },
+      { name: 'markers', run: markers, log: true },
+      { name: 'links', run: links, log: true },
+      { name: 'shaping', run: shaping, log: false },
+      { name: 'observe', run: observe, log: false },
     ];
     await recover();
     for (const phase of phases) {
@@ -384,11 +446,13 @@ export function createSeeder(d: SeederDeps): Seeder {
       if (!result.complete) {
         return { done: false, phase: phase.name, message: SEED_PHASE_MESSAGES[phase.name], status: compose(lists, ledger) };
       }
-      if (result.count > 0) logEvent('seed.phase.done', { count: result.count, durationMs: d.clock() - phaseStartMs });
+      if (phase.log && result.count > 0) logEvent('seed.phase.done', { count: result.count, durationMs: d.clock() - phaseStartMs });
     }
     ledger = { ...ledger, status: 'loaded', updatedAtMs: d.clock() };
     await persist();
-    const unresolved = Object.values(ledger.items).some((item) => item.state === 'unresolved');
+    const unresolved = Object.values(ledger.items).some(
+      (item) => item.kind !== 'shaping' && item.state === 'unresolved',
+    );
     return {
       done: true,
       phase: 'done',

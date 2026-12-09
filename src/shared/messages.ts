@@ -41,4 +41,6 @@ export const SEED_PHASE_MESSAGES = {
   requests: 'Creating demo customer requests.',
   markers: 'Marking demo items.',
   links: 'Linking requests to the bug.',
+  shaping: 'Adjusting demo SLA clocks.',
+  observe: 'Reading the demo bug impact.',
 } as const;
