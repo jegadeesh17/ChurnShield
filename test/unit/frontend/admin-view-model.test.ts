@@ -1,0 +1,197 @@
+import { describe, expect, it } from 'vitest';
+import type { SeedStatusView } from '../../../src/services/seeder/seeder';
+import { REQUIRES_JSM, NO_SERVICE_PROJECT } from '../../../src/shared/messages';
+import { defaultSelection, formatObservedSla, toAdminViewModel } from '../../../src/frontend/admin-view-model';
+
+const DESK_A = { id: '10', projectKey: 'ITS', projectName: 'IT Support' };
+const DESK_B = { id: '11', projectKey: 'HR', projectName: 'HR Help' };
+const PROJ_A = { key: 'PLAT', name: 'Platform' };
+const PROJ_B = { key: 'WEB', name: 'Website' };
+
+const status = (extra: Partial<SeedStatusView> = {}): SeedStatusView => ({
+  jsm: 'available',
+  serviceDesks: [DESK_A],
+  engineeringProjects: [PROJ_A],
+  state: 'none',
+  created: { linked: [], unlinked: [], organizations: [] },
+  ...extra,
+});
+
+const chosen = { serviceDeskId: '10', engineeringProjectKey: 'PLAT' };
+
+describe('defaultSelection', () => {
+  it('pre-selects the only service project and the only engineering project', () => {
+    expect(defaultSelection(status())).toEqual(chosen);
+  });
+
+  it('leaves a picker empty when there is more than one choice', () => {
+    const s = status({ serviceDesks: [DESK_A, DESK_B], engineeringProjects: [PROJ_A, PROJ_B] });
+    expect(defaultSelection(s)).toEqual({ serviceDeskId: null, engineeringProjectKey: null });
+  });
+
+  it('leaves a picker empty when there is no choice', () => {
+    const s = status({ serviceDesks: [], engineeringProjects: [] });
+    expect(defaultSelection(s)).toEqual({ serviceDeskId: null, engineeringProjectKey: null });
+  });
+});
+
+describe('toAdminViewModel', () => {
+  it('shows a loading state before the status arrives and enables nothing', () => {
+    const vm = toAdminViewModel({ status: null, busy: false, ...chosen });
+    expect(vm.loadEnabled).toBe(false);
+    expect(vm.removeEnabled).toBe(false);
+    expect(vm.stateText).toBeNull();
+  });
+
+  it('none: Load is enabled with a selection, Remove is disabled', () => {
+    const vm = toAdminViewModel({ status: status(), busy: false, ...chosen });
+    expect(vm.loadEnabled).toBe(true);
+    expect(vm.removeEnabled).toBe(false);
+    expect(vm.stateText).toBe('No demo data is loaded.');
+    expect(vm.blockedText).toBeNull();
+    expect(vm.createdLines).toEqual([]);
+  });
+
+  it('none: Load is disabled and says why until both projects are chosen', () => {
+    const vm = toAdminViewModel({
+      status: status({ serviceDesks: [DESK_A, DESK_B] }),
+      busy: false,
+      serviceDeskId: null,
+      engineeringProjectKey: 'PLAT',
+    });
+    expect(vm.loadEnabled).toBe(false);
+    expect(vm.selectionHint).toBe('Choose a service project and an engineering project.');
+  });
+
+  it('builds picker options from the status lists', () => {
+    const vm = toAdminViewModel({
+      status: status({ serviceDesks: [DESK_A, DESK_B], engineeringProjects: [PROJ_A, PROJ_B] }),
+      busy: false,
+      serviceDeskId: '11',
+      engineeringProjectKey: 'WEB',
+    });
+    expect(vm.serviceOptions).toEqual([
+      { label: 'IT Support (ITS)', value: '10' },
+      { label: 'HR Help (HR)', value: '11' },
+    ]);
+    expect(vm.engineeringOptions).toEqual([
+      { label: 'Platform (PLAT)', value: 'PLAT' },
+      { label: 'Website (WEB)', value: 'WEB' },
+    ]);
+    expect(vm.selectedService).toEqual({ label: 'HR Help (HR)', value: '11' });
+    expect(vm.selectedEngineering).toEqual({ label: 'Website (WEB)', value: 'WEB' });
+  });
+
+  it('ignores a selection that is no longer in the lists', () => {
+    const vm = toAdminViewModel({ status: status(), busy: false, serviceDeskId: '99', engineeringProjectKey: 'GONE' });
+    expect(vm.selectedService).toBeNull();
+    expect(vm.selectedEngineering).toBeNull();
+    expect(vm.loadEnabled).toBe(false);
+  });
+
+  it('partial: Load resumes and Remove is enabled', () => {
+    const vm = toAdminViewModel({
+      status: status({ state: 'partial', created: { bug: 'PLAT-1', linked: ['ITS-1'], unlinked: [], organizations: [] } }),
+      busy: false,
+      ...chosen,
+    });
+    expect(vm.loadEnabled).toBe(true);
+    expect(vm.removeEnabled).toBe(true);
+    expect(vm.stateText).toBe('Demo data is partly loaded. Load again to finish it, or remove it.');
+  });
+
+  it('AC-35: loaded keeps Load clickable so a second click reports the data is already present', () => {
+    const vm = toAdminViewModel({ status: status({ state: 'loaded' }), busy: false, ...chosen });
+    expect(vm.loadEnabled).toBe(true);
+    expect(vm.removeEnabled).toBe(true);
+    expect(vm.stateText).toBe('Demo data is already present.');
+  });
+
+  it('removing: Load is disabled with the finish-removing text, Remove resumes', () => {
+    const vm = toAdminViewModel({ status: status({ state: 'removing' }), busy: false, ...chosen });
+    expect(vm.loadEnabled).toBe(false);
+    expect(vm.removeEnabled).toBe(true);
+    expect(vm.stateText).toBe('Demo data is being removed. Finish removing it first.');
+  });
+
+  it('AC-41: JSM missing disables Load and shows "Requires Jira Service Management"', () => {
+    const vm = toAdminViewModel({
+      status: status({ jsm: 'missing', serviceDesks: [], engineeringProjects: [], blockedReason: REQUIRES_JSM }),
+      busy: false,
+      serviceDeskId: null,
+      engineeringProjectKey: null,
+    });
+    expect(vm.loadEnabled).toBe(false);
+    expect(vm.removeEnabled).toBe(false);
+    expect(vm.blockedText).toBe('Requires Jira Service Management');
+  });
+
+  it('AC-39: a blocked site disables Load and shows the reason even with a selection', () => {
+    const vm = toAdminViewModel({
+      status: status({ serviceDesks: [], blockedReason: NO_SERVICE_PROJECT }),
+      busy: false,
+      serviceDeskId: '10',
+      engineeringProjectKey: 'PLAT',
+    });
+    expect(vm.loadEnabled).toBe(false);
+    expect(vm.blockedText).toBe(NO_SERVICE_PROJECT);
+  });
+
+  it('blocked with demo data present still lets the admin remove it', () => {
+    const vm = toAdminViewModel({
+      status: status({ state: 'loaded', blockedReason: NO_SERVICE_PROJECT }),
+      busy: false,
+      ...chosen,
+    });
+    expect(vm.loadEnabled).toBe(false);
+    expect(vm.removeEnabled).toBe(true);
+  });
+
+  it('busy disables both buttons', () => {
+    const vm = toAdminViewModel({ status: status({ state: 'loaded' }), busy: true, ...chosen });
+    expect(vm.loadEnabled).toBe(false);
+    expect(vm.removeEnabled).toBe(false);
+    expect(vm.pickersEnabled).toBe(false);
+  });
+
+  it('loaded: lists the bug, linked and unlinked keys, organizations and observed SLA counts', () => {
+    const vm = toAdminViewModel({
+      status: status({
+        state: 'loaded',
+        created: {
+          bug: 'PLAT-1',
+          linked: ['ITS-1', 'ITS-2'],
+          unlinked: ['ITS-7'],
+          organizations: ['Acme Analytics [demo]', 'Globex Retail [demo]'],
+        },
+        observedSla: { breached: 1, nearBreach: 1, onTrack: 2, paused: 1, noSla: 1 },
+      }),
+      busy: false,
+      ...chosen,
+    });
+    expect(vm.createdLines).toEqual([
+      'Bug: PLAT-1',
+      'Linked requests: ITS-1, ITS-2',
+      'Unlinked requests: ITS-7',
+      'Organizations: Acme Analytics [demo], Globex Retail [demo]',
+      'Observed SLA states: 1 breached, 1 near breach, 2 on track, 1 paused, 1 no SLA',
+    ]);
+  });
+
+  it('lists items that removal found but did not delete', () => {
+    const vm = toAdminViewModel({
+      status: status({ foundNotDeleted: ['ITS-9', 'Acme Analytics [demo]'] }),
+      busy: false,
+      ...chosen,
+    });
+    expect(vm.foundNotDeletedText).toBe('Found, not deleted: ITS-9, Acme Analytics [demo]');
+  });
+});
+
+describe('formatObservedSla', () => {
+  it('formats every state in a fixed order', () => {
+    expect(formatObservedSla({ breached: 0, nearBreach: 0, onTrack: 0, paused: 0, noSla: 0 })).toBe(
+      'Observed SLA states: 0 breached, 0 near breach, 0 on track, 0 paused, 0 no SLA',
+    );
+  });
+});
