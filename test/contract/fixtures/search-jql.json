@@ -1,0 +1,43 @@
+{
+  "issues": [
+    {
+      "id": "10201",
+      "key": "ITS-11",
+      "self": "https://example.atlassian.net/rest/api/3/issue/10201",
+      "fields": {
+        "summary": "Fixture request summary one",
+        "description": {
+          "type": "doc",
+          "version": 1,
+          "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "Fixture description line one." }] },
+            { "type": "paragraph", "content": [{ "type": "text", "text": "Fixture description line two." }] }
+          ]
+        },
+        "created": "2026-12-14T09:30:00.000+0000",
+        "status": {
+          "name": "Waiting for support",
+          "statusCategory": { "key": "indeterminate", "name": "In Progress" }
+        },
+        "reporter": { "accountId": "fixture-account-1", "displayName": "Fixture Reporter One" },
+        "customfield_10002": [{ "id": "1", "name": "Fixture Organization One" }]
+      }
+    },
+    {
+      "id": "10202",
+      "key": "ITS-12",
+      "self": "https://example.atlassian.net/rest/api/3/issue/10202",
+      "fields": {
+        "summary": "Fixture request summary two",
+        "description": null,
+        "created": "2026-12-13T08:00:00.000+0000",
+        "status": {
+          "name": "Open",
+          "statusCategory": { "key": "new", "name": "To Do" }
+        },
+        "reporter": { "accountId": "fixture-account-2", "displayName": "Fixture Reporter Two" },
+        "customfield_10002": []
+      }
+    }
+  ]
+}

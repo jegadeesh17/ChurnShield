@@ -1,5 +1,6 @@
 import { route } from '@forge/api';
 import { SLA_CONCURRENCY } from '../../config';
+import { adfToPlainText } from '../../domain/text';
 import { mapWithConcurrency } from '../../shared/concurrency';
 import { NotVisibleError, TransientApiError } from '../../ports/errors';
 import type {
@@ -20,7 +21,8 @@ const ORG_FIELD_TTL_MS = 24 * 60 * 60 * 1000;
 const SERVICE_DESK_LIMIT = 25;
 const SERVICE_DESK_PAGE_SIZE = 50;
 const SERVICE_DESK_MAX_PAGES = 10;
-const NOT_IMPLEMENTED = 'not implemented';
+const SEARCH_MAX_RESULTS = 100;
+const DRAFT_FIELDS = 'summary,status,resolution,fixVersions,updated';
 
 interface OrgFieldCache {
   fieldId: string;
@@ -34,6 +36,7 @@ interface JsonObject {
 const asObject = (value: unknown): JsonObject =>
   typeof value === 'object' && value !== null ? (value as JsonObject) : {};
 const asString = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
 async function readJson(response: { json(): Promise<unknown> }): Promise<unknown> {
   try {
@@ -59,6 +62,30 @@ function toOrganizations(value: unknown): Organization[] {
   return orgs;
 }
 
+/** A JQL string literal: control characters become spaces, backslashes and double quotes are escaped. */
+function jqlLiteral(value: string): string {
+  return `"${value.replace(/[\u0000-\u001f]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** Jira timestamps end in +hhmm; normalise to ISO or null when unreadable. */
+function toIsoTime(value: string | null): string | null {
+  if (value === null) return null;
+  const ms = Date.parse(value.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
+/** The candidate search JQL (ARCHITECTURE.md, Rovo agent design). Every value is quoted and escaped. */
+export function buildSearchJql(q: RequestSearch): string {
+  const days = Math.max(1, Math.trunc(q.createdWithinDays));
+  const clauses = [
+    `project in (${q.projectKeys.map(jqlLiteral).join(', ')})`,
+    'statusCategory != Done',
+    `created >= -${days}d`,
+    `issue not in linkedIssues(${jqlLiteral(q.notLinkedTo)})`,
+  ];
+  if (q.terms.length > 0) clauses.push(`(${q.terms.map((t) => `text ~ ${jqlLiteral(t)}`).join(' OR ')})`);
+  return `${clauses.join(' AND ')} ORDER BY created DESC`;
+}
 /**
  * Reduces the JSM SLA response to one snapshot, looking at ongoing cycles only:
  * any breached cycle wins, else the earliest breach among running cycles,
@@ -173,16 +200,53 @@ export class LiveJiraJsm implements JiraJsmPort {
     return desks.sort((a, b) => a.projectName.localeCompare(b.projectName)).slice(0, SERVICE_DESK_LIMIT);
   }
 
-  searchRequests(q: RequestSearch): Promise<CandidateView[]> {
-    void q;
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async searchRequests(q: RequestSearch): Promise<CandidateView[]> {
+    const limit = Math.min(Math.max(Math.trunc(q.limit), 0), SEARCH_MAX_RESULTS);
+    if (q.projectKeys.length === 0 || limit === 0) return [];
+    const orgFieldId = await this.getOrganizationsFieldId();
+    const fields = ['summary', 'description', 'created', 'status', 'reporter', ...(orgFieldId ? [orgFieldId] : [])];
+    const response = await request(route`/rest/api/3/search/jql`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ jql: buildSearchJql(q), fields, maxResults: limit }),
+    });
+    const body = asObject(await readJson(response));
+    const candidates: CandidateView[] = [];
+    for (const entry of asArray(body.issues).map(asObject)) {
+      const key = asString(entry.key);
+      const f = asObject(entry.fields);
+      const status = asObject(f.status);
+      if (key === null || key === q.notLinkedTo) continue;
+      if (toStatusCategory(asObject(status.statusCategory).key) === 'done') continue;
+      candidates.push({
+        key,
+        summary: asString(f.summary) ?? '',
+        descriptionText: adfToPlainText(f.description),
+        created: toIsoTime(asString(f.created)) ?? '',
+        statusName: asString(status.name) ?? '',
+        reporterDisplayName: asString(asObject(f.reporter).displayName),
+        organizationNames: orgFieldId ? toOrganizations(f[orgFieldId]).map((o) => o.name) : [],
+      });
+    }
+    return candidates.slice(0, limit);
   }
 
-  getDraftFields(bugKey: string): Promise<DraftFields> {
-    void bugKey;
-    return Promise.reject(new Error(NOT_IMPLEMENTED));
+  async getDraftFields(bugKey: string): Promise<DraftFields> {
+    const response = await request(route`/rest/api/3/issue/${bugKey}?fields=${DRAFT_FIELDS}`);
+    const fields = asObject(asObject(await readJson(response)).fields);
+    const status = asObject(fields.status);
+    return {
+      summary: asString(fields.summary) ?? '',
+      statusName: asString(status.name) ?? '',
+      statusCategory: toStatusCategory(asObject(status.statusCategory).key),
+      resolutionName: asString(asObject(fields.resolution).name),
+      fixVersions: asArray(fields.fixVersions).map((version) => {
+        const v = asObject(version);
+        return { name: asString(v.name) ?? '', releaseDate: asString(v.releaseDate) };
+      }),
+      updated: toIsoTime(asString(fields.updated)) ?? '',
+    };
   }
-
   async createRelatesLink(bugKey: string, requestKey: string): Promise<void> {
     await request(route`/rest/api/3/issueLink`, {
       method: 'POST',

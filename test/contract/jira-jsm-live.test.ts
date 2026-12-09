@@ -15,13 +15,15 @@ vi.mock('@forge/api', async (importOriginal) => {
 
 import api, { type Route } from '@forge/api';
 import type { FakeData, FakeIssue } from '../../src/adapters/fake/jira-jsm-fake';
-import { LiveJiraJsm } from '../../src/adapters/live/jira-jsm-live';
+import { LiveJiraJsm, buildSearchJql } from '../../src/adapters/live/jira-jsm-live';
 import { ApiError, NotVisibleError, TransientApiError } from '../../src/ports/jira-jsm';
 import { ORG_FIELD_CACHE_KEY, MemoryStore } from '../../src/storage/kv';
 import fieldList from './fixtures/field-list.json';
 import bugFixture from './fixtures/issue-bug.json';
+import draftFixture from './fixtures/issue-draft-fields.json';
 import requestFixture from './fixtures/issue-bulkfetch.json';
 import jsmInfo from './fixtures/jsm-info-200.json';
+import searchFixture from './fixtures/search-jql.json';
 import slaNone from './fixtures/request-sla-none.json';
 import slaRunning from './fixtures/request-sla-running.json';
 import serviceDeskList from './fixtures/servicedesk-list.json';
@@ -67,6 +69,9 @@ function jiraFromScenario(
       },
       reporter: { accountId: 'fixture-account-1', displayName: issue.reporterDisplayName ?? null },
       [ORG_FIELD]: (issue.organizations ?? []).map((o) => ({ id: o.id, name: o.name })),
+      resolution: issue.resolutionName ? { name: issue.resolutionName } : null,
+      fixVersions: (issue.fixVersions ?? []).map((v) => ({ id: '1', name: v.name, ...(v.releaseDate ? { releaseDate: v.releaseDate } : {}) })),
+      updated: issue.updated ?? '2026-12-14T16:45:00.000+0000',
     };
     const fields = Object.fromEntries(wanted.filter((f) => f in all).map((f) => [f, all[f]]));
     return { ...requestTemplate, key: issue.key, fields };
@@ -105,6 +110,33 @@ function jiraFromScenario(
       };
       links.push({ from: sent.inwardIssue.key, to: sent.outwardIssue.key, type: sent.type.name });
       return new Response(null, { status: 201 });
+    }
+    if (url.pathname === '/rest/api/3/search/jql' && init?.method === 'POST') {
+      const sent = JSON.parse(init.body ?? '{}') as { jql: string; fields: string[]; maxResults: number };
+      const projectKeys = /project in \(([^)]*)\)/.exec(sent.jql)?.[1].match(/"([A-Z0-9_]+)"/g)?.map((k) => k.slice(1, -1)) ?? [];
+      const bugKey = /linkedIssues\("([A-Z0-9_-]+)"\)/.exec(sent.jql)?.[1] ?? '';
+      const linked = new Set(links.flatMap((l) => (l.from === bugKey ? [l.to] : l.to === bugKey ? [l.from] : [])));
+      const template = searchFixture.issues[0];
+      const found = [...issues.values()]
+        .filter((i) => projectKeys.includes(i.projectKey) && i.statusCategory !== 'done')
+        .filter((i) => !invisible.has(i.key) && !linked.has(i.key) && i.key !== bugKey)
+        .slice(0, sent.maxResults)
+        .map((i) => {
+          const all: Record<string, unknown> = {
+            summary: i.summary,
+            description: {
+              type: 'doc',
+              version: 1,
+              content: [{ type: 'paragraph', content: [{ type: 'text', text: i.description ?? '' }] }],
+            },
+            created: i.created ?? template.fields.created,
+            status: { name: i.statusName ?? 'Open', statusCategory: { key: i.statusCategory ?? 'new', name: 'x' } },
+            reporter: { accountId: 'fixture-account-1', displayName: i.reporterDisplayName ?? null },
+            [ORG_FIELD]: (i.organizations ?? []).map((o) => ({ id: o.id, name: o.name })),
+          };
+          return { ...template, key: i.key, fields: Object.fromEntries(sent.fields.filter((n) => n in all).map((n) => [n, all[n]])) };
+        });
+      return json({ issues: found });
     }
     const slaMatch = /^\/rest\/servicedeskapi\/request\/([A-Z0-9_-]+)\/sla$/.exec(url.pathname);
     if (slaMatch) {
@@ -145,6 +177,8 @@ runJiraJsmContract('live adapter replaying fixtures', (scenario) => makeLive(sce
   'getRequests',
   'getSla',
   'listServiceDesks',
+  'searchRequests',
+  'getDraftFields',
   'createRelatesLink',
 ]);
 
@@ -224,6 +258,123 @@ describe('getSla, listServiceDesks and createRelatesLink on the live adapter', (
   });
 });
 
+describe('searchRequests on the live adapter', () => {
+  const query = {
+    projectKeys: ['ITS', 'SUP'],
+    createdWithinDays: 90,
+    terms: ['sign in', 'say "hi" \\ now'],
+    notLinkedTo: 'PLAT-2',
+    limit: 20,
+  };
+
+  it('builds the exact JQL with quoted and escaped values (ADR-0014)', () => {
+    expect(buildSearchJql(query)).toBe(
+      'project in ("ITS", "SUP") AND statusCategory != Done AND created >= -90d' +
+        ' AND issue not in linkedIssues("PLAT-2")' +
+        ' AND (text ~ "sign in" OR text ~ "say \\"hi\\" \\\\ now") ORDER BY created DESC',
+    );
+  });
+
+  it('drops the text clause when there are no terms', () => {
+    expect(buildSearchJql({ ...query, terms: [] })).toBe(
+      'project in ("ITS", "SUP") AND statusCategory != Done AND created >= -90d' +
+        ' AND issue not in linkedIssues("PLAT-2") ORDER BY created DESC',
+    );
+  });
+
+  it('posts the JQL with the wanted fields and maps results, converting ADF to plain text', async () => {
+    const calls: [Route, { method: string; body: string }][] = [];
+    hoisted.requestJira.mockImplementation(async (path: Route, init: { method: string; body: string }) => {
+      calls.push([path, init]);
+      return path.value === '/rest/api/3/field' ? json(fieldList) : json(searchFixture);
+    });
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    const out = await live.searchRequests(query);
+    const [path, init] = calls[1];
+    expect(path.value).toBe('/rest/api/3/search/jql');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({
+      jql: buildSearchJql(query),
+      fields: ['summary', 'description', 'created', 'status', 'reporter', ORG_FIELD],
+      maxResults: 20,
+    });
+    expect(out).toEqual([
+      {
+        key: 'ITS-11',
+        summary: 'Fixture request summary one',
+        descriptionText: 'Fixture description line one.\nFixture description line two.',
+        created: '2026-12-14T09:30:00.000Z',
+        statusName: 'Waiting for support',
+        reporterDisplayName: 'Fixture Reporter One',
+        organizationNames: ['Fixture Organization One'],
+      },
+      {
+        key: 'ITS-12',
+        summary: 'Fixture request summary two',
+        descriptionText: '',
+        created: '2026-12-13T08:00:00.000Z',
+        statusName: 'Open',
+        reporterDisplayName: 'Fixture Reporter Two',
+        organizationNames: [],
+      },
+    ]);
+  });
+
+  it('filters out resolved requests and the bug itself in code and applies the limit', async () => {
+    const body = structuredClone(searchFixture);
+    body.issues[1].fields.status.statusCategory.key = 'done';
+    body.issues.push({ ...structuredClone(body.issues[0]), key: 'PLAT-2' });
+    hoisted.requestJira.mockImplementation(async (path: Route) =>
+      path.value === '/rest/api/3/field' ? json(fieldList) : json(body),
+    );
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    expect((await live.searchRequests(query)).map((c) => c.key)).toEqual(['ITS-11']);
+  });
+
+  it('makes no call without service projects', async () => {
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    expect(await live.searchRequests({ ...query, projectKeys: [] })).toEqual([]);
+    expect(hoisted.requestJira).not.toHaveBeenCalled();
+  });
+
+  it('maps a 503 to TransientApiError', async () => {
+    hoisted.requestJira.mockImplementation(async (path: Route) =>
+      path.value === '/rest/api/3/field' ? json(fieldList) : json({}, 503),
+    );
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    await expect(live.searchRequests(query)).rejects.toBeInstanceOf(TransientApiError);
+  });
+});
+
+describe('getDraftFields on the live adapter', () => {
+  it('requests only the allowlisted fields and maps them by name (AC-24)', async () => {
+    const calls: string[] = [];
+    hoisted.requestJira.mockImplementation(async (path: Route) => {
+      calls.push(path.value);
+      return json({ ...draftFixture, assignee: { displayName: 'Fixture Assignee' }, comment: { total: 3 } });
+    });
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    const out = await live.getDraftFields('PLAT-2');
+    expect(calls).toEqual(['/rest/api/3/issue/PLAT-2?fields=summary%2Cstatus%2Cresolution%2CfixVersions%2Cupdated']);
+    expect(out).toEqual({
+      summary: 'Fixture bug summary',
+      statusName: 'In Progress',
+      statusCategory: 'indeterminate',
+      resolutionName: null,
+      fixVersions: [
+        { name: 'Fixture release 1.2', releaseDate: '2026-12-20' },
+        { name: 'Fixture release 1.3', releaseDate: null },
+      ],
+      updated: '2026-12-14T16:45:00.000Z',
+    });
+  });
+
+  it('maps 404 to NotVisibleError (AC-28)', async () => {
+    hoisted.requestJira.mockResolvedValue(json({}, 404));
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    await expect(live.getDraftFields('PLAT-2')).rejects.toBeInstanceOf(NotVisibleError);
+  });
+});
 describe('live adapter runs as the current user (AC-51)', () => {
   it('uses asUser for every call and never asApp', async () => {
     const live = makeLive('three-linked');
