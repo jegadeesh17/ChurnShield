@@ -84,3 +84,10 @@ export function noCandidatesMessage(s: SearchSummary): string {
   return `No matches found. Searched service projects: ${listOrNone(s.serviceProjects)}; status: ${s.statusFilter}; created within the last ${s.createdWithinDays} days; search terms: ${listOrNone(s.terms)}; at most ${s.limit} results.`;
 }
 
+
+/** Link result text. Filled only with counts; the keys are in `linked` and `rejected`. */
+export function linkResultMessage(linkedCount: number, rejectedCount: number): string {
+  if (linkedCount === 0 && rejectedCount === 0) return 'No request keys were given. Nothing was linked.';
+  const rejected = rejectedCount > 0 ? ` ${rejectedCount} key(s) were not linked; see rejected for the reason of each.` : '';
+  return `Linked ${linkedCount} request(s) to the bug.${rejected} Reload the ChurnShield panel to see the updated figures.`;
+}
