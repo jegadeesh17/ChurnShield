@@ -1,48 +1,72 @@
-import React, { useEffect, useState } from 'react';
-import ForgeReconciler, { Button, Heading, Select, Stack, Text, Textfield } from '@forge/react';
+﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
+import ForgeReconciler, { Button, Inline, SectionMessage, Spinner, Stack, Text } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import type { PanelResult } from '../services/impact-service';
+import { toPanelViewModel, type PanelViewModel } from './view-model';
+import { ImpactSummary } from './components/ImpactSummary';
+import { RequestTable } from './components/RequestTable';
 
-const PROBES = [
-  { label: 'ping', value: 'ping' },
-  { label: 'jsmInfo', value: 'jsmInfo' },
-  { label: 'sla', value: 'sla' },
-  { label: 'bulk', value: 'bulk' },
-  { label: 'bug', value: 'bug' },
-  { label: 'seedWrite', value: 'seedWrite' },
-  { label: 'seedDeleteCheck', value: 'seedDeleteCheck' },
-];
+const REFRESH_THROTTLE_MS = 10_000;
 
 const App = () => {
-  const [issueKey, setIssueKey] = useState<string | null>(null);
-  const [probe, setProbe] = useState<string>('ping');
-  const [argument, setArgument] = useState<string>('');
-  const [result, setResult] = useState<string>('');
+  const [vm, setVm] = useState<PanelViewModel | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [cooling, setCooling] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    invoke('getImpact').then((r) => setIssueKey((r as { issueKey: string | null }).issueKey));
+  const load = useCallback(async () => {
+    setLoading(true);
+    setCooling(true);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCooling(false), REFRESH_THROTTLE_MS);
+    try {
+      const result = (await invoke('getImpact')) as PanelResult;
+      setVm(toPanelViewModel(result));
+    } catch {
+      setVm(toPanelViewModel({ state: 'error', retryable: true, message: '' }));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const run = async () => {
-    setResult('running');
-    setResult((await invoke('spikeProbe', { probe: argument ? `${probe} ${argument}` : probe })) as string);
-  };
+  useEffect(() => {
+    void load();
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [load]);
+
+  if (vm === null) return <Spinner label="Loading customer impact" />;
 
   return (
-    <Stack space="space.100">
-      <Text>ChurnShield</Text>
-      <Text>{`Work item: ${issueKey ?? 'loading'}`}</Text>
-      <Heading size="small">Developer probe</Heading>
-      <Select
-        options={PROBES}
-        defaultValue={PROBES[0]}
-        onChange={(o: { value: string }) => setProbe(o.value)}
-      />
-      <Textfield
-        placeholder="Probe argument (for example a request key)"
-        onChange={(e) => setArgument(String((e.target as { value?: string }).value ?? ''))}
-      />
-      <Button onClick={run}>Run</Button>
-      <Text>{`Result: ${result}`}</Text>
+    <Stack space="space.200">
+      {vm.kind === 'info' ? (
+        <SectionMessage appearance="information">
+          <Text>{vm.message}</Text>
+        </SectionMessage>
+      ) : null}
+      {vm.kind === 'error' ? (
+        <SectionMessage appearance="error">
+          <Text>{vm.message}</Text>
+          <Button onClick={() => void load()} isDisabled={loading}>
+            Try again
+          </Button>
+        </SectionMessage>
+      ) : null}
+      {vm.kind === 'ok' ? (
+        <>
+          <ImpactSummary vm={vm} />
+          {vm.rows.length > 0 ? <RequestTable rows={vm.rows} /> : null}
+        </>
+      ) : null}
+      <Text>{vm.notice}</Text>
+      {vm.kind === 'ok' ? <Text>{vm.evaluatedAtText}</Text> : null}
+      <Inline space="space.100" alignBlock="center">
+        <Button onClick={() => void load()} isDisabled={loading || cooling}>
+          Refresh
+        </Button>
+        {loading ? <Spinner label="Refreshing" /> : null}
+      </Inline>
     </Stack>
   );
 };
