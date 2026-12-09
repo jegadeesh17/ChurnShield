@@ -67,6 +67,8 @@ export class InMemoryJiraJsm implements JiraJsmPort {
   readonly links: FakeLink[] = [];
   readonly invisibleKeys = new Set<string>();
   readonly writeLog: FakeWrite[] = [];
+  /** Every port call as method or method:detail, in order. */
+  readonly callLog: string[] = [];
   now: () => number = () => FAKE_NOW_MS;
   protected failures = new Map<string, Error[]>();
 
@@ -107,7 +109,8 @@ export class InMemoryJiraJsm implements JiraJsmPort {
     this.failures.set(method, queue);
   }
 
-  protected enter(method: string): void {
+  protected enter(method: string, detail?: string): void {
+    this.callLog.push(detail === undefined ? method : `${method}:${detail}`);
     const queue = this.failures.get(method);
     const err = queue?.shift();
     if (err) throw err;
@@ -167,7 +170,7 @@ export class InMemoryJiraJsm implements JiraJsmPort {
   }
 
   async getSla(requestKey: string): Promise<SlaSnapshot> {
-    this.enter('getSla');
+    this.enter('getSla', requestKey);
     const issue = this.issues.get(requestKey);
     if (!issue || !this.isVisible(requestKey)) throw new NotVisibleError();
     return issue.sla;

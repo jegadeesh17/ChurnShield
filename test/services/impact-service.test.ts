@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { InMemoryJiraJsm, type FakeIssue } from '../../src/adapters/fake/jira-jsm-fake';
+import { ApiError, NotVisibleError, TransientApiError } from '../../src/ports/jira-jsm';
+import { createImpactService } from '../../src/services/impact-service';
+import { BUG_KEY, SCENARIOS } from '../contract/scenarios';
+
+const NOW = Date.UTC(2026, 11, 15, 10, 0, 0);
+const H = 3_600_000;
+const make = (data = structuredClone(SCENARIOS['three-linked'])) => {
+  const port = new InMemoryJiraJsm(data);
+  return { port, service: createImpactService({ port, clock: () => NOW }) };
+};
+const ok = async (service: ReturnType<typeof make>['service']) => {
+  const r = await service.getPanel(BUG_KEY);
+  if (r.state !== 'ok') throw new Error(`expected ok, got ${r.state}`);
+  return r;
+};
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('guards', () => {
+  it('returns jsm-missing without reading the bug (AC-40)', async () => {
+    const { port, service } = make(structuredClone(SCENARIOS['jsm-missing']));
+    expect(await service.getPanel(BUG_KEY)).toEqual({ state: 'jsm-missing' });
+    expect(port.callLog).toEqual(['getJsmStatus']);
+  });
+
+  it('returns not-visible when the user cannot view the bug', async () => {
+    const { service } = make(structuredClone(SCENARIOS['invisible-bug']));
+    expect(await service.getPanel(BUG_KEY)).toEqual({ state: 'not-visible' });
+  });
+
+  it('returns not-engineering for a work item in a service project (AC-47)', async () => {
+    const { service } = make();
+    expect(await service.getPanel('SUP-1')).toEqual({ state: 'not-engineering' });
+  });
+});
+
+describe('figures', () => {
+  it('counts 3 open linked requests and evaluates at the clock time (AC-1)', async () => {
+    const r = await ok(make().service);
+    expect(r.impact.openCount).toBe(3);
+    expect(r.evaluatedAt).toBe('2026-12-15T10:00:00.000Z');
+    expect(r.priorityName).toBe('Low');
+    expect(r.truncated).toBe(false);
+  });
+
+  it('reports breached and near-breach counts (AC-2)', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    const sla = (key: string, s: FakeIssue['sla']) => {
+      data.issues.find((i) => i.key === key)!.sla = s;
+    };
+    sla('SUP-1', { kind: 'breached' });
+    sla('SUP-2', { kind: 'running', breachAtMs: NOW + H });
+    sla('SUP-3', { kind: 'running', breachAtMs: NOW + 20 * H });
+    const r = await ok(make(data).service);
+    expect(r.impact.breachedCount).toBe(1);
+    expect(r.impact.nearBreachCount).toBe(1);
+  });
+
+  it('returns the priority name and level for the same inputs (AC-6)', async () => {
+    const r = await ok(make().service);
+    // 3 requests + 3 for the breached SUP-1 + 3 organizations x 2 = 12
+    expect(r.impact.score).toBe(12);
+    expect(r.priorityName).toBe('Low');
+    expect(r.impact.level).toBe('Critical');
+    expect(r.impact.mismatch).toBe(true);
+  });
+
+  it('lists organizations and the request with none (AC-29, AC-30)', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    data.issues.find((i) => i.key === 'SUP-1')!.organizations = [{ id: 'a', name: 'Acme' }];
+    data.issues.find((i) => i.key === 'SUP-2')!.organizations = [{ id: 'b', name: 'Beta' }];
+    data.issues.find((i) => i.key === 'SUP-3')!.organizations = [{ id: 'a', name: 'Acme' }];
+    const r = await ok(make(data).service);
+    expect(r.impact.organizations).toEqual([
+      { name: 'Acme', requestCount: 2 },
+      { name: 'Beta', requestCount: 1 },
+    ]);
+    expect(r.impact.distinctOrganizationCount).toBe(2);
+    data.issues.find((i) => i.key === 'SUP-3')!.organizations = [];
+    const r2 = await ok(make(data).service);
+    expect(r2.impact.noOrganizationCount).toBe(1);
+  });
+
+  it('gives the nearest running SLA (AC-31)', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    data.issues.find((i) => i.key === 'SUP-1')!.sla = { kind: 'running', breachAtMs: NOW + 5 * H };
+    data.issues.find((i) => i.key === 'SUP-2')!.sla = { kind: 'running', breachAtMs: NOW + 2 * H };
+    const r = await ok(make(data).service);
+    expect(r.impact.nearestBreach).toEqual({ requestKey: 'SUP-2', remainingMs: 2 * H });
+  });
+});
+
+describe('visibility and resolved requests', () => {
+  it('leaves requests the user cannot view out of every figure (AC-11)', async () => {
+    const r = await ok(make(structuredClone(SCENARIOS['invisible-request'])).service);
+    expect(r.impact.openCount).toBe(1);
+    expect(r.impact.rows.map((x) => x.key)).toEqual(['SUP-1']);
+    expect(r.impact.organizations.map((o) => o.name)).not.toContain('Fixture Org 2');
+  });
+
+  it('drops a request whose SLA read is not viewable (AC-11)', async () => {
+    const { port, service } = make();
+    port.failNext('getSla', new NotVisibleError());
+    const r = await ok(service);
+    expect(r.impact.openCount).toBe(2);
+  });
+
+  it('excludes resolved requests and does not read their SLA (AC-5)', async () => {
+    const { port, service } = make(structuredClone(SCENARIOS['resolved-request']));
+    const r = await ok(service);
+    expect(r.impact.openCount).toBe(1);
+    expect(r.impact.resolvedCount).toBe(1);
+    expect(port.callLog).toContain('getSla:SUP-1');
+    expect(port.callLog).not.toContain('getSla:SUP-2');
+  });
+
+  it('ignores linked work items that are not service requests', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    data.issues.push({ key: 'ENG-2', projectKey: 'ENG', summary: 'Other bug' });
+    data.links!.push({ from: BUG_KEY, to: 'ENG-2', type: 'Relates' });
+    const r = await ok(make(data).service);
+    expect(r.impact.openCount).toBe(3);
+  });
+});
+
+describe('cap', () => {
+  it('evaluates 50 of 51 linked requests and sets truncated', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    data.issues = data.issues.filter((i) => i.projectKey === 'ENG');
+    data.links = [];
+    for (let n = 1; n <= 51; n++) {
+      data.issues.push({ key: `SUP-${n}`, projectKey: 'SUP', summary: `Request ${n}` });
+      data.links.push({ from: BUG_KEY, to: `SUP-${n}`, type: 'Relates' });
+    }
+    const { port, service } = make(data);
+    const r = await ok(service);
+    expect(r.impact.openCount).toBe(50);
+    expect(r.truncated).toBe(true);
+    expect(port.callLog.filter((c) => c.startsWith('getSla:'))).toHaveLength(50);
+  });
+});
+
+describe('errors are all-or-nothing (AC-44)', () => {
+  it.each([
+    ['getJsmStatus', new TransientApiError()],
+    ['getBug', new TransientApiError()],
+    ['getRequests', new ApiError(400)],
+    ['getSla', new TransientApiError()],
+  ])('%s failing gives the error state with no figures', async (method, error) => {
+    const { port, service } = make();
+    port.failNext(method, error);
+    const r = await service.getPanel(BUG_KEY);
+    expect(r).toEqual({ state: 'error', retryable: true, message: 'Could not load customer requests. Try again.' });
+  });
+
+  it('logs the error once with code and status only', async () => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { port, service } = make();
+    port.failNext('getRequests', new ApiError(418, 'jane@example.com leaked body'));
+    await service.getPanel(BUG_KEY);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const line = JSON.parse(spy.mock.calls[0][0] as string);
+    expect(line).toEqual({ event: 'panel.error', code: 'api-error', status: 418, issueKey: BUG_KEY });
+    expect(spy.mock.calls[0][0]).not.toContain('jane');
+  });
+
+  it('turns an unexpected exception into the same error state', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { port, service } = make();
+    port.failNext('getBug', new Error('boom'));
+    expect((await service.getPanel(BUG_KEY)).state).toBe('error');
+  });
+});
+
+describe('read-only (AC-32)', () => {
+  it('writes nothing', async () => {
+    const { port, service } = make();
+    await service.getPanel(BUG_KEY);
+    expect(port.writeLog).toEqual([]);
+  });
+});
