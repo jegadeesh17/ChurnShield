@@ -33,6 +33,8 @@ export const SEED_ALREADY_PRESENT = 'Demo data is already present.';
 export const SEED_BUSY = 'Another demo data operation is running. Try again in a minute.';
 export const SEED_REMOVING = 'Demo data is being removed. Finish removing it first.';
 export const SEED_LOADED = 'Demo data loaded.';
+export const SEED_LOADED_WITH_UNRESOLVED =
+  'Demo data loaded, but some items from an interrupted run could not be verified. They were left unchanged and are not part of the demo story.';
 export const SEED_PHASE_MESSAGES = {
   organizations: 'Creating demo organizations.',
   bug: 'Creating the demo bug.',

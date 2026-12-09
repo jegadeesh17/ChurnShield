@@ -9,6 +9,7 @@ import {
   SEED_ALREADY_PRESENT,
   SEED_BUSY,
   SEED_LOADED,
+  SEED_LOADED_WITH_UNRESOLVED,
   SEED_PHASE_MESSAGES,
   SEED_REMOVING,
 } from '../../shared/messages';
@@ -113,6 +114,8 @@ class BlockedError extends Error {}
 
 const BUG_PRIORITY_NAMES = ['Low', 'Lowest', 'Minor', 'Trivial'] as const;
 const linkItemId = (datasetId: string): string => `link:${datasetId}`;
+/** How far before an item's recorded start a recovered issue may have been created (clock and index slack). */
+const RECOVERY_LOOKBACK_MS = 60_000;
 
 export function createSeeder(d: SeederDeps): Seeder {
   async function readLists(): Promise<Lists> {
@@ -209,6 +212,45 @@ export function createSeeder(d: SeederDeps): Seeder {
     };
 
     type PhaseResult = { complete: boolean; count: number };
+    const isUnresolved = (id: string): boolean => ledger.items[id]?.state === 'unresolved';
+
+    /** An organization found by exact name is ours only when it has no customers; none found means the create never landed. */
+    async function recoverOrganization(id: string): Promise<void> {
+      const name = id.slice(ORG_ITEM_PREFIX.length);
+      const found = await d.port.findOrganizationByName(name);
+      if (!found) {
+        const org = await d.port.createOrganization(name, desk.id);
+        move(id, 'created', { orgId: org.id, createdByUs: true });
+        return;
+      }
+      const customers = await d.port.countOrganizationUsers(found.id);
+      move(id, 'created', { orgId: found.id, createdByUs: customers === 0 });
+    }
+
+    /** An issue is adopted only when it is provably ours: the loading admin, one exact match. Anything else is left alone. */
+    async function recoverIssue(id: string, item: LedgerItem): Promise<void> {
+      const spec = DATASET.find((i) => i.id === id);
+      const loadedByCurrentAdmin = hashAccount(ledger.seedId, d.accountId) === ledger.loadedByHash;
+      if (!spec || !loadedByCurrentAdmin) {
+        move(id, 'unresolved');
+        return;
+      }
+      const projectKey = spec.kind === 'bug' ? ledger.engineeringProjectKey : ledger.serviceProjectKey;
+      const matches = await d.port.findBySummary(projectKey, spec.summary, item.startedAtMs - RECOVERY_LOOKBACK_MS);
+      if (matches.length === 1) move(id, 'created', { key: matches[0] });
+      else move(id, 'unresolved');
+    }
+
+    /** Settles every item an interrupted run left in creating, saving after each. */
+    async function recover(): Promise<void> {
+      for (const [id, item] of Object.entries(ledger.items)) {
+        if (item.state !== 'creating') continue;
+        if (item.kind === 'organization') await recoverOrganization(id);
+        else if (item.kind === 'issue') await recoverIssue(id, item);
+        else continue;
+        await persist();
+      }
+    }
 
     async function organizations(): Promise<PhaseResult> {
       let count = 0;
@@ -303,10 +345,11 @@ export function createSeeder(d: SeederDeps): Seeder {
     async function links(): Promise<PhaseResult> {
       let count = 0;
       let bugLinks: Set<string> | undefined;
+      if (isUnresolved(BUG_ITEM_ID)) return { complete: true, count: 0 };
       const bugKey = keyOf(BUG_ITEM_ID);
       for (const spec of DATASET) {
         const id = linkItemId(spec.id);
-        if (!spec.linked || ledger.items[id]?.state === 'done') continue;
+        if (!spec.linked || ledger.items[id]?.state === 'done' || isUnresolved(spec.id)) continue;
         if (overBudget()) return { complete: false, count };
         const requestKey = keyOf(spec.id);
         bugLinks ??= new Set((await d.port.getBug(bugKey)).linkedIssueKeys);
@@ -334,6 +377,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       { name: 'markers', run: markers },
       { name: 'links', run: links },
     ];
+    await recover();
     for (const phase of phases) {
       const phaseStartMs = d.clock();
       const result = await phase.run();
@@ -344,7 +388,13 @@ export function createSeeder(d: SeederDeps): Seeder {
     }
     ledger = { ...ledger, status: 'loaded', updatedAtMs: d.clock() };
     await persist();
-    return { done: true, phase: 'done', message: SEED_LOADED, status: compose(lists, ledger) };
+    const unresolved = Object.values(ledger.items).some((item) => item.state === 'unresolved');
+    return {
+      done: true,
+      phase: 'done',
+      message: unresolved ? SEED_LOADED_WITH_UNRESOLVED : SEED_LOADED,
+      status: compose(lists, ledger),
+    };
   }
 
   function newLedger(desk: ServiceDesk, engineeringProjectKey: string): SeedLedger {
