@@ -27,6 +27,7 @@ export type PanelViewModel =
       nearBreachText: string;
       priorityText: string;
       impactLevel: string;
+      empty: { title: string; detail: string | null } | null;
       showMismatch: boolean;
       mismatchText: string | null;
       priorityNote: string | null;
@@ -46,6 +47,16 @@ export function formatDuration(ms: number): string {
   const m = totalMinutes % 60;
   if (h === 0) return `${m} m`;
   return m === 0 ? `${h} h` : `${h} h ${m} m`;
+}
+
+/** AC-45 and AC-46: what to say instead of figures when no open request is linked. */
+function emptyState(openCount: number, resolvedCount: number): { title: string; detail: string | null } | null {
+  if (openCount > 0) return null;
+  if (resolvedCount === 0) return { title: 'No linked customer requests', detail: null };
+  return {
+    title: 'No open customer requests',
+    detail: `${resolvedCount} resolved linked request${resolvedCount === 1 ? '' : 's'}`,
+  };
 }
 
 export function toPanelViewModel(result: PanelResult): PanelViewModel {
@@ -72,6 +83,7 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
         nearBreachText: String(i.nearBreachCount),
         priorityText: result.priorityName ?? 'No priority',
         impactLevel: i.level,
+        empty: emptyState(i.openCount, i.resolvedCount),
         showMismatch: i.mismatch,
         mismatchText: i.mismatch ? MISMATCH_TEXT : null,
         priorityNote: i.priorityRecognised

@@ -160,6 +160,35 @@ describe('panel view model', () => {
     expect(toPanelViewModel({ state: 'not-visible' })).toMatchObject({ message: 'You cannot view this work item.' });
   });
 
+  it('shows "No linked customer requests" when nothing is linked (AC-45)', () => {
+    const v = okView(ok([]));
+    expect(v.empty).toEqual({ title: 'No linked customer requests', detail: null });
+    expect(toFindMatchesViewModel('ENG-1', 'available').showButton).toBe(true);
+  });
+
+  it('shows "No open customer requests" and the resolved count when all are resolved (AC-46)', () => {
+    const v = okView(ok([req('SUP-1', { statusCategory: 'done' }), req('SUP-2', { statusCategory: 'done' })]));
+    expect(v.empty).toEqual({ title: 'No open customer requests', detail: '2 resolved linked requests' });
+    expect(okView(ok([req('SUP-1', { statusCategory: 'done' })])).empty?.detail).toBe('1 resolved linked request');
+  });
+
+  it('shows no empty state when there are open requests', () => {
+    expect(okView(ok([req('SUP-1'), req('SUP-2', { statusCategory: 'done' })])).empty).toBeNull();
+  });
+
+  it('shows the engineering-only text with no score, level or table for a request (AC-47)', () => {
+    const v = toPanelViewModel({ state: 'not-engineering' });
+    expect(v).toMatchObject({ kind: 'info', message: 'ChurnShield analyses engineering work items.' });
+    expect(Object.keys(v)).not.toContain('impactLevel');
+    expect(Object.keys(v)).not.toContain('rows');
+  });
+
+  it('shows "You cannot view this work item." for a work item the user cannot view', () => {
+    const v = toPanelViewModel({ state: 'not-visible' });
+    expect(v).toMatchObject({ kind: 'info', message: 'You cannot view this work item.', notice: VIEWER_NOTICE });
+    expect(Object.keys(v)).not.toContain('impactLevel');
+  });
+
   it('adds a note when only the first 50 linked requests were evaluated', () => {
     expect(okView(ok([req('SUP-1')], 'Low', true)).truncatedNote).toBe('Only the first 50 linked requests were evaluated.');
     expect(okView(ok([req('SUP-1')], 'Low', false)).truncatedNote).toBeNull();

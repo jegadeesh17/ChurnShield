@@ -55,10 +55,16 @@ const App = () => {
         </SectionMessage>
       ) : null}
       {vm.kind === 'ok' ? (
-        <>
-          <ImpactSummary vm={vm} />
-          {vm.rows.length > 0 ? <RequestTable rows={vm.rows} /> : null}
-        </>
+        vm.empty ? (
+          <SectionMessage appearance="information" title={vm.empty.title}>
+            {vm.empty.detail ? <Text>{vm.empty.detail}</Text> : null}
+          </SectionMessage>
+        ) : (
+          <>
+            <ImpactSummary vm={vm} />
+            {vm.rows.length > 0 ? <RequestTable rows={vm.rows} /> : null}
+          </>
+        )
       ) : null}
       {vm.kind === 'ok' ? <FindMatches /> : null}
       <Text>{vm.notice}</Text>
