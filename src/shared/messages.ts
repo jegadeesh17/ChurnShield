@@ -54,3 +54,16 @@ export const SEED_REMOVE_PHASE_MESSAGES = {
   issues: 'Removing demo requests and the demo bug.',
   organizations: 'Removing demo organizations.',
 } as const;
+
+/** Admin page operations, named in every admin error message. */
+export type AdminOperation = 'status' | 'load' | 'remove';
+const ADMIN_OPERATION_LABELS: Record<AdminOperation, string> = {
+  status: 'Reading demo data status',
+  load: 'Loading demo data',
+  remove: 'Removing demo data',
+};
+/** One fixed string per operation and error code. The admin-only text stays unprefixed. */
+export function adminMessageFor(operation: AdminOperation, code: ErrorCode): string {
+  if (code === 'not-admin') return MESSAGES['not-admin'];
+  return `${ADMIN_OPERATION_LABELS[operation]} failed. ${MESSAGES[code]}`;
+}
