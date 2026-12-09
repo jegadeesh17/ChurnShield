@@ -19,3 +19,11 @@ export const REQUIRES_JSM = 'Requires Jira Service Management';
 export function messageFor(code: ErrorCode): string {
   return MESSAGES[code];
 }
+
+/** Seeder guard texts shown on the admin page when demo data cannot be loaded. */
+export const NO_SERVICE_PROJECT =
+  'Create a service project in Jira Service Management (Projects > Create project > Service management), then reload this page.';
+export const NO_REQUEST_TYPE =
+  'No service project has a request type that needs only a summary and a description. Add such a request type to a service project, then reload this page.';
+export const NO_ENGINEERING_PROJECT =
+  'No Jira software project is available to create the demo bug in. Create a software project, then reload this page.';
