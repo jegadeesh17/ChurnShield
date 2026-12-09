@@ -1,17 +1,46 @@
 import Resolver from '@forge/resolver';
-import { runProbe } from '../spikes/probe';
+import { LiveJiraJsm } from '../adapters/live/jira-jsm-live';
+import type { JiraJsmPort } from '../ports/jira-jsm';
+import { createImpactService, type PanelResult } from '../services/impact-service';
+import { logEvent } from '../shared/log';
+import { messageFor } from '../shared/messages';
+import { ForgeKvsStore } from '../storage/kv';
+
+interface PanelContext {
+  extension?: { issue?: { key?: unknown } };
+}
+
+export interface PanelDeps {
+  createPort(clock: () => number): JiraJsmPort;
+  clock(): number;
+}
+
+const liveDeps: PanelDeps = {
+  createPort: (clock) => new LiveJiraJsm({ store: new ForgeKvsStore(), clock }),
+  clock: () => Date.now(),
+};
+
+/**
+ * Takes no client input: the work item key comes only from the Forge context.
+ * Every failure becomes the error state with a fixed message.
+ */
+export async function getImpact(req: { context?: unknown }, deps: PanelDeps = liveDeps): Promise<PanelResult> {
+  try {
+    const context = (req.context ?? {}) as PanelContext;
+    const key = context.extension?.issue?.key;
+    if (typeof key !== 'string' || key.length === 0) {
+      logEvent('panel.error', { code: 'invalid-input' });
+      return { state: 'error', retryable: true, message: messageFor('transient') };
+    }
+    const port = deps.createPort(deps.clock);
+    return await createImpactService({ port, clock: deps.clock }).getPanel(key);
+  } catch {
+    logEvent('panel.error', { code: 'unexpected' });
+    return { state: 'error', retryable: true, message: messageFor('transient') };
+  }
+}
 
 const resolver = new Resolver();
-
-resolver.define('getImpact', (req) => {
-  const extension = req.context.extension as { issue?: { key?: string } };
-  return { issueKey: extension.issue?.key ?? null };
-});
-
-resolver.define('spikeProbe', async (req) => {
-  const extension = req.context.extension as { issue?: { key?: string } };
-  const probe = String((req.payload as { probe?: string }).probe ?? '');
-  return runProbe(probe, extension.issue?.key ?? '');
-});
+resolver.define('getImpact', (req) => getImpact(req));
 
 export const panelHandler = resolver.getDefinitions();
