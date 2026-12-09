@@ -1,0 +1,18 @@
+{
+  "version": "e82c897d1065a0bb38977931bb0b8397a55cf28f",
+  "platformVersion": "e82c897d1065a0bb38977931bb0b8397a55cf28f",
+  "buildDate": {
+    "iso8601": "2026-12-01T00:00:00+0000",
+    "jira": "2026-12-01T00:00:00.000+0000",
+    "friendly": "Today 12:00 AM",
+    "epochMillis": 1796083200000
+  },
+  "buildChangeSet": "e82c897d1065a0bb38977931bb0b8397a55cf28f",
+  "isLicensedForUse": true,
+  "_links": {
+    "jiraRest": "https://example.atlassian.net/rest/api/2",
+    "base": "https://example.atlassian.net",
+    "context": "",
+    "self": "https://example.atlassian.net/rest/servicedeskapi/info"
+  }
+}

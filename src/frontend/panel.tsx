@@ -2,7 +2,10 @@ import React, { useEffect, useState } from 'react';
 import ForgeReconciler, { Button, Heading, Select, Stack, Text } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
-const PROBES = [{ label: 'ping', value: 'ping' }];
+const PROBES = [
+  { label: 'ping', value: 'ping' },
+  { label: 'jsmInfo', value: 'jsmInfo' },
+];
 
 const App = () => {
   const [issueKey, setIssueKey] = useState<string | null>(null);
