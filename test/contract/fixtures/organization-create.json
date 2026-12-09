@@ -1,0 +1,14 @@
+{
+  "id": "4",
+  "uuid": "00000000-0000-4000-8000-000000000004",
+  "name": "Spike Org [demo]",
+  "created": {
+    "iso8601": "2026-12-09T13:48:02-0500",
+    "jira": "2026-12-09T13:48:02.883-0500",
+    "friendly": "Today 1:48 PM",
+    "epochMillis": 1796842082883
+  },
+  "_links": {
+    "self": "https://example.atlassian.net/rest/servicedeskapi/organization/4"
+  }
+}

@@ -8,6 +8,8 @@ const PROBES = [
   { label: 'sla', value: 'sla' },
   { label: 'bulk', value: 'bulk' },
   { label: 'bug', value: 'bug' },
+  { label: 'seedWrite', value: 'seedWrite' },
+  { label: 'seedDeleteCheck', value: 'seedDeleteCheck' },
 ];
 
 const App = () => {

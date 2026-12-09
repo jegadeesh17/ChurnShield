@@ -1,0 +1,38 @@
+{
+  "_expands": ["participant", "status", "sla", "requestType", "serviceDesk", "attachment", "action", "comment"],
+  "issueId": "66401",
+  "issueKey": "ITS-6265",
+  "summary": "ChurnShield spike request 1",
+  "requestTypeId": "171",
+  "serviceDeskId": "1",
+  "createdDate": {
+    "iso8601": "2026-12-09T13:48:01-0500",
+    "jira": "2026-12-09T13:48:01.000-0500",
+    "friendly": "Today 1:48 PM",
+    "epochMillis": 1796842081000
+  },
+  "reporter": {
+    "accountId": "fixture-account-1",
+    "displayName": "Fixture Admin",
+    "active": true,
+    "timeZone": "America/New_York"
+  },
+  "requestFieldValues": [
+    { "fieldId": "summary", "label": "Summary", "value": "ChurnShield spike request 1" },
+    { "fieldId": "description", "label": "Description", "value": "Spike item created by ChurnShield. Safe to delete." }
+  ],
+  "currentStatus": {
+    "status": "Waiting for support",
+    "statusCategory": "NEW",
+    "statusDate": {
+      "iso8601": "2026-12-09T13:48:01-0500",
+      "jira": "2026-12-09T13:48:01.000-0500",
+      "friendly": "Today 1:48 PM",
+      "epochMillis": 1796842081000
+    }
+  },
+  "_links": {
+    "self": "https://example.atlassian.net/rest/servicedeskapi/request/66401",
+    "web": "https://example.atlassian.net/servicedesk/customer/portal/1/ITS-6265"
+  }
+}
