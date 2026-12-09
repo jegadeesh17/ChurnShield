@@ -1,0 +1,29 @@
+{
+  "name": "churnshield",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Jira issue panel and Rovo agent that show the customer impact hidden behind a bug",
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:fast": "vitest run --exclude \"**/*.slow.test.ts\""
+  },
+  "dependencies": {
+    "@forge/api": "8.6.0",
+    "@forge/bridge": "7.5.0",
+    "@forge/kvs": "2.1.4",
+    "@forge/react": "12.6.1",
+    "@forge/resolver": "2.0.2",
+    "react": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "@types/react": "18.3.32",
+    "eslint": "9.39.5",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "3.2.7",
+    "yaml": "2.9.1"
+  }
+}
