@@ -1,0 +1,17 @@
+{
+  "id": "10100",
+  "key": "PLAT-2",
+  "self": "https://example.atlassian.net/rest/api/3/issue/10100",
+  "fields": {
+    "summary": "Fixture bug summary",
+    "priority": { "id": "3", "name": "Medium" },
+    "project": { "key": "PLAT", "name": "Platform Development", "projectTypeKey": "software" },
+    "issuelinks": [
+      {
+        "id": "20001",
+        "type": { "name": "Relates", "inward": "relates to", "outward": "relates to" },
+        "outwardIssue": { "id": "10001", "key": "ITS-1" }
+      }
+    ]
+  }
+}

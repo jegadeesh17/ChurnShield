@@ -1,0 +1,34 @@
+{
+  "expand": "",
+  "issues": [
+    {
+      "id": "10001",
+      "key": "ITS-1",
+      "self": "https://example.atlassian.net/rest/api/3/issue/10001",
+      "fields": {
+        "status": {
+          "name": "Waiting for support",
+          "statusCategory": { "key": "indeterminate", "name": "In Progress" }
+        },
+        "project": { "key": "ITS", "name": "IT Support", "projectTypeKey": "service_desk" },
+        "reporter": { "accountId": "fixture-account-1", "displayName": "Fixture Reporter One" },
+        "customfield_10002": [{ "id": "1", "name": "Fixture Organization One" }]
+      }
+    },
+    {
+      "id": "10002",
+      "key": "ITS-2",
+      "self": "https://example.atlassian.net/rest/api/3/issue/10002",
+      "fields": {
+        "status": {
+          "name": "Resolved",
+          "statusCategory": { "key": "done", "name": "Done" }
+        },
+        "project": { "key": "ITS", "name": "IT Support", "projectTypeKey": "service_desk" },
+        "reporter": { "accountId": "fixture-account-2", "displayName": "Fixture Reporter Two" },
+        "customfield_10002": []
+      }
+    }
+  ],
+  "issueErrors": []
+}

@@ -6,6 +6,8 @@ const PROBES = [
   { label: 'ping', value: 'ping' },
   { label: 'jsmInfo', value: 'jsmInfo' },
   { label: 'sla', value: 'sla' },
+  { label: 'bulk', value: 'bulk' },
+  { label: 'bug', value: 'bug' },
 ];
 
 const App = () => {

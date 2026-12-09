@@ -1,0 +1,34 @@
+[
+  {
+    "id": "summary",
+    "key": "summary",
+    "name": "Summary",
+    "custom": false,
+    "navigable": true,
+    "searchable": true,
+    "schema": { "type": "string", "system": "summary" }
+  },
+  {
+    "id": "customfield_10002",
+    "key": "customfield_10002",
+    "name": "Organizations",
+    "custom": true,
+    "navigable": true,
+    "searchable": true,
+    "schema": {
+      "type": "array",
+      "items": "sd-customer-organizations",
+      "custom": "com.atlassian.servicedesk:sd-customer-organizations",
+      "customId": 10002
+    }
+  },
+  {
+    "id": "priority",
+    "key": "priority",
+    "name": "Priority",
+    "custom": false,
+    "navigable": true,
+    "searchable": true,
+    "schema": { "type": "priority", "system": "priority" }
+  }
+]
