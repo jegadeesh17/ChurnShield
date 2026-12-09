@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Button, CodeBlock, Stack, Text } from '@forge/react';
+import { Button, CodeBlock, Inline, Spinner, Stack, Text } from '@forge/react';
 import { rovo, view } from '@forge/bridge';
 import { FIND_MATCHES_LABEL, findMatchesPrompt, toFindMatchesViewModel, type RovoState } from '../view-model';
 
 export const FindMatches = () => {
   const [bugKey, setBugKey] = useState<string | null>(null);
   const [rovoState, setRovoState] = useState<RovoState>('available');
+  const [opening, setOpening] = useState(false);
 
   useEffect(() => {
     void view
@@ -25,6 +26,7 @@ export const FindMatches = () => {
   const vm = toFindMatchesViewModel(bugKey, rovoState);
 
   const open = async () => {
+    setOpening(true);
     try {
       await rovo.open({
         type: 'forge',
@@ -34,15 +36,20 @@ export const FindMatches = () => {
       });
     } catch {
       setRovoState('rejected');
+    } finally {
+      setOpening(false);
     }
   };
 
   return (
     <Stack space="space.100">
       {vm.showButton ? (
-        <Button appearance="primary" onClick={() => void open()}>
-          {FIND_MATCHES_LABEL}
-        </Button>
+        <Inline space="space.100" alignBlock="center">
+          <Button appearance="primary" isDisabled={opening} onClick={() => void open()}>
+            {FIND_MATCHES_LABEL}
+          </Button>
+          {opening ? <Spinner label="Opening Rovo chat" /> : null}
+        </Inline>
       ) : null}
       <Text>{vm.helperText}</Text>
       {vm.manualInstruction !== null ? (

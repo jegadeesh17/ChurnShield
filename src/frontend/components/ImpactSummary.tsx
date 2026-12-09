@@ -2,6 +2,8 @@
 import { Heading, Inline, Lozenge, SectionMessage, Stack, Text } from '@forge/react';
 import type { PanelViewModel } from '../view-model';
 
+const MAX_ORGANIZATIONS_SHOWN = 5;
+
 export type OkViewModel = Extract<PanelViewModel, { kind: 'ok' }>;
 
 type LozengeAppearance = 'default' | 'inprogress' | 'moved' | 'new' | 'removed' | 'success';
@@ -35,9 +37,12 @@ export const ImpactSummary = ({ vm }: { vm: OkViewModel }) => (
     <Text>{`Jira priority: ${vm.priorityText}`}</Text>
     <Text>{`Nearest SLA breach: ${vm.nearestBreachText}`}</Text>
     <Text>{`Customer organizations affected: ${vm.organizationCountText}`}</Text>
-    {vm.organizations.map((o) => (
+    {vm.organizations.slice(0, MAX_ORGANIZATIONS_SHOWN).map((o) => (
       <Text key={o.name}>{`${o.name}: ${o.countText} request(s)`}</Text>
     ))}
+    {vm.organizations.length > MAX_ORGANIZATIONS_SHOWN ? (
+      <Text>{`+${vm.organizations.length - MAX_ORGANIZATIONS_SHOWN} more`}</Text>
+    ) : null}
     {vm.noOrganizationText ? <Text>{vm.noOrganizationText}</Text> : null}
     {vm.truncatedNote ? <Text>{vm.truncatedNote}</Text> : null}
   </Stack>
