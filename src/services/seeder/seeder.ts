@@ -1,5 +1,5 @@
-import type { DemoDataPort } from '../../ports/demo-data';
-import { TransientApiError, type JiraJsmPort, type ServiceDesk } from '../../ports/jira-jsm';
+import type { DemoDataPort, SeedEvidence } from '../../ports/demo-data';
+import { NotVisibleError, TransientApiError, type JiraJsmPort, type ServiceDesk } from '../../ports/jira-jsm';
 import {
   MESSAGES,
   NO_ENGINEERING_PROJECT,
@@ -10,7 +10,12 @@ import {
   SEED_BUSY,
   SEED_LOADED,
   SEED_LOADED_WITH_UNRESOLVED,
+  SEED_NOTHING_TO_REMOVE,
+  SEED_NOTHING_TO_REMOVE_FOUND,
   SEED_PHASE_MESSAGES,
+  SEED_REMOVE_PHASE_MESSAGES,
+  SEED_REMOVED,
+  SEED_REMOVED_WITH_SKIPPED,
   SEED_REMOVING,
 } from '../../shared/messages';
 import { STEP_BUDGET_MS } from '../../config';
@@ -20,6 +25,7 @@ import type { KeyValueStore } from '../../storage/kv';
 import { BUG_ITEM_ID, DATASET, ORGANIZATION_NAMES } from './dataset';
 import {
   acquireLock,
+  deleteLedger,
   hashAccount,
   loadLedger,
   releaseLock,
@@ -45,6 +51,8 @@ export interface SeedStatusView {
   created: { bug?: string; linked: string[]; unlinked: string[]; organizations: string[] };
   observedSla?: ObservedSla;
   blockedReason?: string; // AC-39, AC-41
+  /** Issue keys and demo organization names that removal found but could not prove it created, so left unchanged. */
+  foundNotDeleted?: string[];
 }
 
 export interface SeedProgress {
@@ -461,6 +469,176 @@ export function createSeeder(d: SeederDeps): Seeder {
     };
   }
 
+  /** Whether the issue's reporter, creation time and project match what this ledger entry recorded at load time. */
+  function sameOrigin(ledger: SeedLedger, itemId: string, item: LedgerItem, evidence: SeedEvidence): boolean {
+    const projectKey = itemId === BUG_ITEM_ID ? ledger.engineeringProjectKey : ledger.serviceProjectKey;
+    if (evidence.reporterAccountId === null) return false;
+    if (hashAccount(ledger.seedId, evidence.reporterAccountId) !== ledger.loadedByHash) return false;
+    const created = Date.parse(evidence.created);
+    if (Number.isNaN(created) || created < item.startedAtMs) return false;
+    return evidence.projectKey === projectKey;
+  }
+  const hasLedgerMarkers = (ledger: SeedLedger, itemId: string, evidence: SeedEvidence): boolean =>
+    evidence.property?.seedId === ledger.seedId && evidence.property.itemId === itemId;
+  async function removeStep(): Promise<SeedProgress> {
+    const startMs = d.clock();
+    const lists = await readLists();
+    const token = d.newId();
+    if (!(await acquireLock(d.store, token, d.clock()))) {
+      return { done: true, phase: 'busy', message: SEED_BUSY, status: compose(lists, await loadLedger(d.store)) };
+    }
+    try {
+      const ledger = await loadLedger(d.store);
+      if (!ledger) return await removeWithoutLedger(lists);
+      return await runRemove(lists, ledger, startMs);
+    } finally {
+      await releaseLock(d.store, token);
+    }
+  }
+  /** No ledger means nothing is authorised for deletion. Labelled issues are only reported. */
+  async function removeWithoutLedger(lists: Lists): Promise<SeedProgress> {
+    const found = [...new Set(await d.port.findBySeedLabel())].sort();
+    return {
+      done: true,
+      phase: 'done',
+      message: found.length > 0 ? SEED_NOTHING_TO_REMOVE_FOUND : SEED_NOTHING_TO_REMOVE,
+      status: { ...compose(lists, undefined), ...(found.length > 0 ? { foundNotDeleted: found } : {}) },
+    };
+  }
+  async function runRemove(lists: Lists, existing: SeedLedger, startMs: number): Promise<SeedProgress> {
+    let ledger: SeedLedger = existing;
+    const persist = (): Promise<void> => saveLedger(d.store, ledger);
+    const overBudget = (): boolean => d.clock() - startMs >= STEP_BUDGET_MS;
+    const dropItem = (id: string): void => {
+      const items = { ...ledger.items };
+      delete items[id];
+      ledger = { ...ledger, items, updatedAtMs: d.clock() };
+    };
+    /** Leaves the item in the ledger as unresolved so the final report lists it and no later step retries it. */
+    const skipItem = (id: string): void => {
+      ledger = transitionItem(ledger, id, 'unresolved', d.clock());
+    };
+    const isCandidate = (item: LedgerItem | undefined): item is LedgerItem =>
+      item !== undefined && (item.state === 'created' || item.state === 'marked');
+    const readEvidence = async (key: string): Promise<SeedEvidence | undefined> => {
+      try {
+        return await d.port.readSeedEvidence(key);
+      } catch (err) {
+        if (err instanceof NotVisibleError) return undefined; // already gone, or not ours to touch
+        throw err;
+      }
+    };
+    if (ledger.status !== 'removing') {
+      ledger = { ...ledger, status: 'removing', updatedAtMs: d.clock() };
+      await persist();
+    }
+    /** Deletes one ledger issue only when it is re-proven as the user; otherwise leaves it and reports it. */
+    async function removeIssue(id: string): Promise<boolean> {
+      const key = ledger.items[id]?.key;
+      if (!key) return false;
+      let evidence = await readEvidence(key);
+      if (!evidence) {
+        dropItem(id);
+        await persist();
+        return false;
+      }
+      let item = ledger.items[id];
+      if (item.state === 'created') {
+        if (!sameOrigin(ledger, id, item, evidence)) {
+          skipItem(id);
+          await persist();
+          return false;
+        }
+        const orgItem = DATASET.find((i) => i.id === id)?.organization;
+        const organizationId = orgItem ? ledger.items[orgItemId(orgItem)]?.orgId : undefined;
+        await d.port.setSeedMarkers(key, { seedId: ledger.seedId, itemId: id, ...(organizationId ? { organizationId } : {}) });
+        ledger = transitionItem(ledger, id, 'marked', d.clock());
+        await persist();
+        evidence = await readEvidence(key);
+        if (!evidence) {
+          dropItem(id);
+          await persist();
+          return false;
+        }
+        item = ledger.items[id];
+      }
+      if (!sameOrigin(ledger, id, item, evidence) || !hasLedgerMarkers(ledger, id, evidence)) {
+        skipItem(id);
+        await persist();
+        return false;
+      }
+      try {
+        await d.port.deleteIssue(key);
+      } catch (err) {
+        if (!(err instanceof NotVisibleError)) throw err;
+      }
+      dropItem(id);
+      await persist();
+      return true;
+    }
+    /** An organization goes only when the ledger says we created it and it still has no customers. */
+    async function removeOrganization(id: string): Promise<boolean> {
+      const item = ledger.items[id];
+      if (!item.orgId || !item.createdByUs) {
+        skipItem(id);
+        await persist();
+        return false;
+      }
+      try {
+        if ((await d.port.countOrganizationUsers(item.orgId)) > 0) {
+          skipItem(id);
+          await persist();
+          return false;
+        }
+        await d.port.deleteOrganization(item.orgId);
+      } catch (err) {
+        if (!(err instanceof NotVisibleError)) throw err;
+      }
+      dropItem(id);
+      await persist();
+      return true;
+    }
+    const phases: {
+      name: keyof typeof SEED_REMOVE_PHASE_MESSAGES;
+      kind: LedgerItemKind;
+      run: (id: string) => Promise<boolean>;
+    }[] = [
+      { name: 'issues', kind: 'issue', run: removeIssue },
+      { name: 'organizations', kind: 'organization', run: removeOrganization },
+    ];
+    for (const phase of phases) {
+      const phaseStartMs = d.clock();
+      let count = 0;
+      for (const id of Object.keys(ledger.items)) {
+        const item = ledger.items[id];
+        if (item?.kind !== phase.kind || !isCandidate(item)) continue;
+        if (overBudget()) {
+          return { done: false, phase: phase.name, message: SEED_REMOVE_PHASE_MESSAGES[phase.name], status: compose(lists, ledger) };
+        }
+        if (await phase.run(id)) count++;
+      }
+      if (count > 0) logEvent('seed.phase.done', { count, durationMs: d.clock() - phaseStartMs });
+    }
+    const recorded = new Set<string>();
+    const notDeleted = new Set<string>();
+    for (const [id, item] of Object.entries(ledger.items)) {
+      if (item.key) recorded.add(item.key);
+      if (item.state !== 'unresolved') continue;
+      if (item.kind === 'issue' && item.key) notDeleted.add(item.key);
+      else if (item.kind === 'organization' && item.orgId) notDeleted.add(id.slice(ORG_ITEM_PREFIX.length));
+    }
+    for (const key of await d.port.findBySeedLabel()) {
+      if (!recorded.has(key)) notDeleted.add(key);
+    }
+    const found = [...notDeleted].sort();
+    await deleteLedger(d.store);
+    return {
+      done: true,
+      phase: 'done',
+      message: found.length > 0 ? SEED_REMOVED_WITH_SKIPPED : SEED_REMOVED,
+      status: { ...compose(lists, undefined), ...(found.length > 0 ? { foundNotDeleted: found } : {}) },
+    };
+  }
   function newLedger(desk: ServiceDesk, engineeringProjectKey: string): SeedLedger {
     const seedId = d.newId();
     return {
@@ -479,6 +657,6 @@ export function createSeeder(d: SeederDeps): Seeder {
   return {
     status,
     loadStep,
-    removeStep: () => Promise.reject(new Error('not implemented')),
+    removeStep,
   };
 }

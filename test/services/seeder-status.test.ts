@@ -149,8 +149,4 @@ describe('seeder status', () => {
     await expect(seeder.status()).rejects.toBeInstanceOf(TransientApiError);
   });
 
-  it('removeStep is not implemented yet', async () => {
-    const { seeder } = setup();
-    await expect(seeder.removeStep()).rejects.toThrow('not implemented');
-  });
 });

@@ -44,3 +44,13 @@ export const SEED_PHASE_MESSAGES = {
   shaping: 'Adjusting demo SLA clocks.',
   observe: 'Reading the demo bug impact.',
 } as const;
+export const SEED_REMOVED = 'Demo data removed.';
+export const SEED_REMOVED_WITH_SKIPPED =
+  'Demo data removed. Some items were found but not deleted because they could not be proven to have been created by ChurnShield. They are listed and were left unchanged.';
+export const SEED_NOTHING_TO_REMOVE = 'No demo data was recorded by this installation. Nothing was deleted.';
+export const SEED_NOTHING_TO_REMOVE_FOUND =
+  'No demo data was recorded by this installation. Nothing was deleted. Items carrying the demo label were found and are listed; they were left unchanged.';
+export const SEED_REMOVE_PHASE_MESSAGES = {
+  issues: 'Removing demo requests and the demo bug.',
+  organizations: 'Removing demo organizations.',
+} as const;
