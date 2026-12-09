@@ -1,0 +1,73 @@
+/**
+ * The seeder's write surface. Kept apart from JiraJsmPort so that only the
+ * seeder, the admin resolver and the adapters can create or delete work items.
+ * Every method runs as the current user. Signatures use plain data only.
+ */
+export interface CreatableProject {
+  key: string;
+  name: string;
+}
+export interface IssueTypeRef {
+  id: string;
+  name: string;
+}
+export interface CreateBugInput {
+  projectKey: string;
+  issueTypeId: string;
+  summary: string;
+  description: string;
+  priorityName: string | null; // null = leave the project default
+}
+export interface CreateRequestInput {
+  serviceDeskId: string;
+  requestTypeId: string;
+  summary: string;
+  description: string;
+}
+export interface SeedMarkers {
+  seedId: string;
+  itemId: string;
+  organizationId?: string; // sets the Organizations field when present
+}
+export interface SeedEvidence {
+  property: { seedId: string; itemId: string } | undefined; // the churnshield-seed issue property
+  reporterAccountId: string | null;
+  created: string; // ISO
+  projectKey: string;
+}
+export interface OrganizationRef {
+  id: string;
+  name: string;
+}
+export interface DemoDataPort {
+  /** True when the current user holds the ADMINISTER permission. */
+  isSiteAdmin(): Promise<boolean>;
+  /** Non-service projects the user can create work items in. */
+  listCreatableProjects(): Promise<CreatableProject[]>;
+  /** A request type of the service desk whose only required fields are summary and description. */
+  findRequestType(serviceDeskId: string): Promise<string | null>;
+  /** The project's "Bug" issue type, else its first standard type. */
+  findBugIssueType(projectKey: string): Promise<IssueTypeRef | null>;
+  /** The first of `names` (case-insensitive) that exists on the site, as the site spells it. */
+  findPriority(names: readonly string[]): Promise<string | null>;
+  createBug(input: CreateBugInput): Promise<string>;
+  createRequest(input: CreateRequestInput): Promise<string>;
+  /** Sets the demo labels, the churnshield-seed property and, when given, the Organizations field. */
+  setSeedMarkers(key: string, markers: SeedMarkers): Promise<void>;
+  /** Throws NotVisibleError for a key that does not exist or cannot be viewed. */
+  readSeedEvidence(key: string): Promise<SeedEvidence>;
+  /** Keys carrying the churnshield-demo label. Evidence only, never authority to delete. */
+  findBySeedLabel(): Promise<string[]>;
+  /** Work items in the project with this exact summary, reported by the current user, created at or after `createdSinceMs`. */
+  findBySummary(projectKey: string, summary: string, createdSinceMs: number): Promise<string[]>;
+  findOrganizationByName(name: string): Promise<OrganizationRef | undefined>;
+  /** Creates the organization and adds it to the service desk. */
+  createOrganization(name: string, serviceDeskId: string): Promise<OrganizationRef>;
+  countOrganizationUsers(organizationId: string): Promise<number>;
+  deleteOrganization(organizationId: string): Promise<void>;
+  addPublicComment(requestKey: string, body: string): Promise<void>;
+  /** False when the request has no "Waiting for customer" transition. */
+  moveToWaitingForCustomer(requestKey: string): Promise<boolean>;
+  /** Throws NotVisibleError for an unknown key. */
+  deleteIssue(key: string): Promise<void>;
+}

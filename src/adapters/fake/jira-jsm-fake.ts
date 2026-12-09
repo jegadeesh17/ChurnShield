@@ -1,4 +1,5 @@
 import {
+  ApiError,
   NotVisibleError,
   type BugView,
   type CandidateView,
@@ -8,6 +9,16 @@ import {
   type RequestView,
   type ServiceDesk,
 } from '../../ports/jira-jsm';
+import type {
+  CreatableProject,
+  CreateBugInput,
+  CreateRequestInput,
+  DemoDataPort,
+  IssueTypeRef,
+  OrganizationRef,
+  SeedEvidence,
+  SeedMarkers,
+} from '../../ports/demo-data';
 import type { Organization, SlaSnapshot, StatusCategory } from '../../ports/types';
 
 export interface FakeProject {
@@ -59,8 +70,14 @@ export const FAKE_NOW_MS = Date.UTC(2026, 11, 15, 10, 0, 0);
 const WORD = /[a-z0-9]+/g;
 const words = (text: string): string[] => text.toLowerCase().match(WORD) ?? [];
 
-/** In-memory test double for JiraJsmPort. The demo-data methods are added by the seeder seam. */
-export class InMemoryJiraJsm implements JiraJsmPort {
+export const FAKE_ACCOUNT_ID = 'fixture-account-1';
+export const DEMO_LABEL = 'churnshield-demo';
+const DEFAULT_PRIORITIES = ['Highest', 'High', 'Medium', 'Low', 'Lowest'];
+export interface FakeOrganization extends OrganizationRef {
+  userCount: number;
+}
+/** In-memory test double for JiraJsmPort and DemoDataPort. */
+export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   jsmAvailable: boolean;
   readonly projects = new Map<string, FakeProject>();
   readonly issues = new Map<string, StoredIssue>();
@@ -70,6 +87,20 @@ export class InMemoryJiraJsm implements JiraJsmPort {
   /** Every port call as method or method:detail, in order. */
   readonly callLog: string[] = [];
   now: () => number = () => FAKE_NOW_MS;
+  /** Whether the current user holds ADMINISTER. */
+  asAdmin = true;
+  /** The current user's account ID, recorded as the reporter of created issues. */
+  accountId = FAKE_ACCOUNT_ID;
+  priorities: string[] = [...DEFAULT_PRIORITIES];
+  /** Service desk IDs that have no request type with only summary and description required. */
+  readonly desksWithoutRequestType = new Set<string>();
+  /** Request keys that have a Waiting for customer transition. */
+  readonly waitingTransitionKeys = new Set<string>();
+  readonly organizations = new Map<string, FakeOrganization>();
+  readonly labels = new Map<string, Set<string>>();
+  readonly seedProperties = new Map<string, { seedId: string; itemId: string }>();
+  readonly comments: { key: string; body: string }[] = [];
+  private nextOrganizationId = 1;
   protected failures = new Map<string, Error[]>();
 
   constructor(data: FakeData = { projects: [], issues: [] }) {
@@ -231,5 +262,188 @@ export class InMemoryJiraJsm implements JiraJsmPort {
     if (!this.isVisible(bugKey) || !this.isVisible(requestKey)) throw new NotVisibleError();
     this.writeLog.push({ method: 'createRelatesLink', bugKey, requestKey });
     this.links.push({ from: bugKey, to: requestKey, type: 'Relates' });
+  }
+
+  // ---- DemoDataPort ----
+
+  async isSiteAdmin(): Promise<boolean> {
+    this.enter('isSiteAdmin');
+    return this.asAdmin;
+  }
+  async listCreatableProjects(): Promise<CreatableProject[]> {
+    this.enter('listCreatableProjects');
+    return [...this.projects.values()]
+      .filter((p) => p.type !== 'service_desk')
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((p) => ({ key: p.key, name: p.name }));
+  }
+  async findRequestType(serviceDeskId: string): Promise<string | null> {
+    this.enter('findRequestType');
+    const desk = [...this.projects.values()].find(
+      (p) => p.type === 'service_desk' && (p.serviceDeskId ?? p.key) === serviceDeskId,
+    );
+    if (!desk || this.desksWithoutRequestType.has(serviceDeskId)) return null;
+    return `rt-${serviceDeskId}`;
+  }
+  async findBugIssueType(projectKey: string): Promise<IssueTypeRef | null> {
+    this.enter('findBugIssueType');
+    const project = this.projects.get(projectKey);
+    if (!project || project.type === 'service_desk') return null;
+    return { id: '10001', name: 'Bug' };
+  }
+  async findPriority(names: readonly string[]): Promise<string | null> {
+    this.enter('findPriority');
+    for (const name of names) {
+      const found = this.priorities.find((p) => p.toLowerCase() === name.toLowerCase());
+      if (found) return found;
+    }
+    return null;
+  }
+  async createBug(input: CreateBugInput): Promise<string> {
+    this.enter('createBug');
+    const project = this.projects.get(input.projectKey);
+    if (!project || project.type === 'service_desk') throw new ApiError(400);
+    const key = this.nextKey(project.key);
+    this.createIssue({
+      key,
+      projectKey: project.key,
+      summary: input.summary,
+      description: input.description,
+      priorityName: input.priorityName,
+    });
+    this.writeLog.push({ method: 'createBug', key });
+    return key;
+  }
+  async createRequest(input: CreateRequestInput): Promise<string> {
+    this.enter('createRequest');
+    const project = [...this.projects.values()].find(
+      (p) => p.type === 'service_desk' && (p.serviceDeskId ?? p.key) === input.serviceDeskId,
+    );
+    if (!project) throw new NotVisibleError();
+    const key = this.nextKey(project.key);
+    this.createIssue({
+      key,
+      projectKey: project.key,
+      summary: input.summary,
+      description: input.description,
+    });
+    this.writeLog.push({ method: 'createRequest', key });
+    return key;
+  }
+  async setSeedMarkers(key: string, markers: SeedMarkers): Promise<void> {
+    this.enter('setSeedMarkers');
+    const issue = this.issues.get(key);
+    if (!issue || !this.isVisible(key)) throw new NotVisibleError();
+    if (markers.organizationId !== undefined) {
+      const org = this.organizations.get(markers.organizationId);
+      if (!org) throw new ApiError(400);
+      issue.organizations = [{ id: org.id, name: org.name }];
+    }
+    const labels = this.labels.get(key) ?? new Set<string>();
+    labels.add(DEMO_LABEL);
+    labels.add(`${DEMO_LABEL}-${markers.itemId}`);
+    this.labels.set(key, labels);
+    this.seedProperties.set(key, { seedId: markers.seedId, itemId: markers.itemId });
+    this.writeLog.push({ method: 'setSeedMarkers', key, itemId: markers.itemId });
+  }
+  async readSeedEvidence(key: string): Promise<SeedEvidence> {
+    this.enter('readSeedEvidence');
+    const issue = this.issues.get(key);
+    if (!issue || !this.isVisible(key)) throw new NotVisibleError();
+    const property = this.seedProperties.get(key);
+    return {
+      property: property ? { ...property } : undefined,
+      reporterAccountId: issue.reporterAccountId,
+      created: issue.created,
+      projectKey: issue.projectKey,
+    };
+  }
+  async findBySeedLabel(): Promise<string[]> {
+    this.enter('findBySeedLabel');
+    return [...this.labels.entries()]
+      .filter(([key, set]) => set.has(DEMO_LABEL) && this.isVisible(key))
+      .map(([key]) => key)
+      .sort();
+  }
+  async findBySummary(projectKey: string, summary: string, createdSinceMs: number): Promise<string[]> {
+    this.enter('findBySummary');
+    return [...this.issues.values()]
+      .filter(
+        (i) =>
+          i.projectKey === projectKey &&
+          i.summary === summary &&
+          i.reporterAccountId === this.accountId &&
+          Date.parse(i.created) >= createdSinceMs &&
+          this.isVisible(i.key),
+      )
+      .map((i) => i.key)
+      .sort();
+  }
+  async findOrganizationByName(name: string): Promise<OrganizationRef | undefined> {
+    this.enter('findOrganizationByName');
+    const org = [...this.organizations.values()].find((o) => o.name === name);
+    return org ? { id: org.id, name: org.name } : undefined;
+  }
+  async createOrganization(name: string, serviceDeskId: string): Promise<OrganizationRef> {
+    this.enter('createOrganization');
+    const id = String(this.nextOrganizationId++);
+    this.organizations.set(id, { id, name, userCount: 0 });
+    this.writeLog.push({ method: 'createOrganization', id, serviceDeskId });
+    return { id, name };
+  }
+  async countOrganizationUsers(organizationId: string): Promise<number> {
+    this.enter('countOrganizationUsers');
+    const org = this.organizations.get(organizationId);
+    if (!org) throw new NotVisibleError();
+    return org.userCount;
+  }
+  async deleteOrganization(organizationId: string): Promise<void> {
+    this.enter('deleteOrganization');
+    if (!this.organizations.delete(organizationId)) throw new NotVisibleError();
+    this.writeLog.push({ method: 'deleteOrganization', id: organizationId });
+  }
+  async addPublicComment(requestKey: string, body: string): Promise<void> {
+    this.enter('addPublicComment');
+    if (!this.isVisible(requestKey)) throw new NotVisibleError();
+    this.comments.push({ key: requestKey, body });
+    this.writeLog.push({ method: 'addPublicComment', key: requestKey });
+  }
+  async moveToWaitingForCustomer(requestKey: string): Promise<boolean> {
+    this.enter('moveToWaitingForCustomer');
+    if (!this.isVisible(requestKey)) throw new NotVisibleError();
+    if (!this.waitingTransitionKeys.has(requestKey)) return false;
+    const issue = this.issues.get(requestKey);
+    if (issue) {
+      issue.statusName = 'Waiting for customer';
+      issue.statusCategory = 'indeterminate';
+      issue.sla = { kind: 'paused' };
+    }
+    this.writeLog.push({ method: 'moveToWaitingForCustomer', key: requestKey });
+    return true;
+  }
+  async deleteIssue(key: string): Promise<void> {
+    this.enter('deleteIssue');
+    if (!this.isVisible(key)) throw new NotVisibleError();
+    this.issues.delete(key);
+    this.labels.delete(key);
+    this.seedProperties.delete(key);
+    for (let i = this.links.length - 1; i >= 0; i--) {
+      if (this.links[i].from === key || this.links[i].to === key) this.links.splice(i, 1);
+    }
+    this.writeLog.push({ method: 'deleteIssue', key });
+  }
+  private nextKey(projectKey: string): string {
+    let max = 0;
+    for (const k of this.issues.keys()) {
+      if (k.startsWith(`${projectKey}-`)) max = Math.max(max, Number(k.slice(projectKey.length + 1)) || 0);
+    }
+    return `${projectKey}-${max + 1}`;
+  }
+  private createIssue(i: FakeIssue): void {
+    this.addIssue({
+      ...i,
+      created: new Date(this.now()).toISOString(),
+      reporterAccountId: this.accountId,
+    });
   }
 }
