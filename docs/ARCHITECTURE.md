@@ -713,3 +713,9 @@ Each spike runs on the development site before the work that depends on it. Resu
 | S10 | `POST /rest/api/3/issue/bulkfetch` works `asUser` and reports invisible keys in `issueErrors` | First data-adapter work | One `GET /rest/api/3/issue/{key}` per request, concurrency 5 |
 | S11 | `@forge/bridge` exposes a Rovo availability check | First agent work | Always show the helper text; handle `rovo.open` rejection |
 | S12 | Seeded SLA states: the chosen project's SLA goals produce at least one near-breach or breached request and one without an SLA | First seeder work, on the demo site | Report observed SLA counts; expected values quote observed counts; the level and mismatch do not depend on SLA states |
+
+### Spike results
+
+| Spike | Result | Date | Observed | Fallback taken |
+|---|---|---|---|---|
+| S1 | PASS | 2026-12-10 | Full manifest (including `useAsGetStarted`, `memoryMB`, `prompt: resource:...`, `actionVerb`, issue panel icon resource, `nodejs24.x`) passed `forge lint` and deployed and installed on the dev site with CLI 14.2.0, with no rejected module or field. `@forge/kvs` 2.1.4 resolves. The ChurnShield agent appears in Rovo chat. The admin page `ChurnShield demo data` is under Jira settings > Marketplace apps > Apps (not under Jira apps); it was missing from where first searched, not missing from Jira. Needed one change: `tsconfig.json` must not set `noEmit` or the Forge bundler fails (the npm script passes `--noEmit` itself). Two action `description` values had to be 255 characters or fewer. | Upgraded Forge CLI to 16.1.0 (Node 24.22.3) before the page was found; it was probably not needed. `useAsGetStarted` and `memoryMB` were removed briefly, then restored; the final manifest matches the Manifest plan. No inlined prompt, no `storage` fallback. |
