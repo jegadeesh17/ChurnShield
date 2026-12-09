@@ -1,0 +1,114 @@
+modules:
+  jira:issuePanel:
+    - key: churnshield-panel
+      resource: panel
+      resolver:
+        function: panel-resolver
+      render: native
+      title: ChurnShield
+      icon: resource:static;icon.svg
+  jira:adminPage:
+    - key: churnshield-demo-data
+      resource: admin
+      resolver:
+        function: admin-resolver
+      render: native
+      title: ChurnShield demo data
+      useAsGetStarted: true
+  rovo:agent:
+    - key: churnshield-agent
+      name: ChurnShield
+      description: Finds customer requests hidden behind a Jira bug, links the ones
+        you confirm, and drafts customer-safe updates.
+      prompt: resource:agent-prompt;prompt.md
+      conversationStarters:
+        - Find hidden customer requests for a bug
+        - Draft a customer-safe update for a bug
+      actions:
+        - find-candidate-requests
+        - link-requests
+        - get-draft-context
+  action:
+    - key: find-candidate-requests
+      name: Find candidate requests
+      function: find-candidates-fn
+      actionVerb: GET
+      description: Use to find open customer requests that may describe the same
+        problem as a Jira bug but are not linked to it. Returns at most 20
+        requests the user can view, plus a description of what was searched.
+      inputs:
+        bugKey:
+          title: Bug key
+          type: string
+          required: true
+          description: The Jira key of the bug, for example PROJ-123.
+        searchTerms:
+          title: Search terms
+          type: string
+          required: false
+          description: Up to 8 short symptom words or phrases, comma-separated, for
+            example "login, sign in, SSO, redirect".
+    - key: link-requests
+      name: Link requests to bug
+      function: link-requests-fn
+      actionVerb: CREATE
+      description: Links customer requests to a Jira bug with a Relates link. Only
+        call after the user has named the exact request keys to link.
+      inputs:
+        bugKey:
+          title: Bug key
+          type: string
+          required: true
+          description: The Jira key of the bug, for example PROJ-123.
+        requestKeys:
+          title: Request keys
+          type: string
+          required: true
+          description: Comma-separated keys of the requests the user confirmed, at most
+            10, for example SUP-4, SUP-9.
+    - key: get-draft-context
+      name: Get draft context
+      function: draft-context-fn
+      actionVerb: GET
+      description: Use when the user wants a customer-safe status update for a bug.
+        Returns only the bug's summary, status, resolution, fix versions with
+        release dates and last-updated date.
+      inputs:
+        bugKey:
+          title: Bug key
+          type: string
+          required: true
+          description: The Jira key of the bug, for example PROJ-123.
+  function:
+    - key: panel-resolver
+      handler: index.panelHandler
+    - key: admin-resolver
+      handler: index.adminHandler
+    - key: find-candidates-fn
+      handler: index.findCandidates
+    - key: link-requests-fn
+      handler: index.linkRequests
+    - key: draft-context-fn
+      handler: index.getDraftContext
+resources:
+  - key: panel
+    path: src/frontend/panel.tsx
+  - key: admin
+    path: src/frontend/admin.tsx
+  - key: agent-prompt
+    path: src/agent
+  - key: static
+    path: static
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:servicedesk-request
+    - write:servicedesk-request
+    - manage:servicedesk-customer
+    - storage:app # seeder ledger, Organizations field id cache, and (S6 fallback only) per-user link proposal records
+app:
+  id: ari:cloud:ecosystem::app/96100143-14bf-4b07-80fd-f5fe4ddc2d92
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
