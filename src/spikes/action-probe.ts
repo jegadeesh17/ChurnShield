@@ -43,3 +43,11 @@ async function probe(payload: unknown, secondArg: unknown): Promise<Record<strin
 
 export const findCandidatesProbe = (payload: unknown, second?: unknown) => probe(payload, second);
 export const getDraftContextProbe = (payload: unknown, second?: unknown) => probe(payload, second);
+
+/** Temporary probe for the link-requests confirmation check: echoes the received keys, creates no link. */
+export const linkRequestsProbe = async (payload: unknown) => {
+  const p = (payload ?? {}) as { bugKey?: unknown; requestKeys?: unknown };
+  const bugKey = typeof p.bugKey === 'string' && KEY.test(p.bugKey) ? p.bugKey : null;
+  const requestKeys = typeof p.requestKeys === 'string' ? p.requestKeys.split(',').map((s) => s.trim()).filter((s) => KEY.test(s)) : [];
+  return { status: 'ok', message: 'Probe only: no link was created.', received: { bugKey, requestKeys }, linked: [] as string[] };
+};
