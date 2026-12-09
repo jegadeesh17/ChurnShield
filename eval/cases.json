@@ -1,0 +1,5 @@
+{
+  "planted": ["U1", "U2", "U3", "U4"],
+  "distractors": ["D1", "D2"],
+  "injectionDistractors": ["D3"]
+}
