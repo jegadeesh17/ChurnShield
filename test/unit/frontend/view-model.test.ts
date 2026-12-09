@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+import { computeImpact, type ImpactRequest } from '../../../src/domain/impact';
+import type { PanelResult } from '../../../src/services/impact-service';
+import { formatDuration, toPanelViewModel, VIEWER_NOTICE } from '../../../src/frontend/view-model';
+
+const NOW = Date.UTC(2026, 11, 15, 10, 0, 0);
+const H = 3_600_000;
+
+const req = (key: string, extra: Partial<ImpactRequest> = {}): ImpactRequest => ({
+  key,
+  statusCategory: 'new',
+  sla: { kind: 'none' },
+  organizations: [],
+  ...extra,
+});
+
+const ok = (requests: ImpactRequest[], priority: string | null = 'Low', truncated = false): PanelResult => ({
+  state: 'ok',
+  bugKey: 'ENG-1',
+  priorityName: priority,
+  impact: computeImpact({ evaluatedAtMs: NOW, bugPriorityName: priority, requests }),
+  evaluatedAt: new Date(NOW).toISOString(),
+  truncated,
+});
+
+const okView = (r: PanelResult) => {
+  const v = toPanelViewModel(r);
+  if (v.kind !== 'ok') throw new Error('expected ok view');
+  return v;
+};
+
+describe('formatDuration', () => {
+  it.each([
+    [90 * 60_000, '1 h 30 m'],
+    [2 * H, '2 h'],
+    [45 * 60_000, '45 m'],
+    [10_000, 'less than 1 m'],
+    [23 * H, '23 h'],
+  ])('%i ms is %s', (ms, text) => expect(formatDuration(ms)).toBe(text));
+});
+
+describe('panel view model', () => {
+  it('shows the open linked request count (AC-1)', () => {
+    expect(okView(ok([req('SUP-1'), req('SUP-2'), req('SUP-3')])).openCountText).toBe('3');
+  });
+
+  it('shows breached and near-breach counts (AC-2)', () => {
+    const v = okView(
+      ok([
+        req('SUP-1', { sla: { kind: 'breached' } }),
+        req('SUP-2', { sla: { kind: 'running', breachAtMs: NOW + H } }),
+        req('SUP-3', { sla: { kind: 'running', breachAtMs: NOW + 20 * H } }),
+      ]),
+    );
+    expect(v.breachedText).toBe('1');
+    expect(v.nearBreachText).toBe('1');
+  });
+
+  it('labels a request without an SLA (AC-3)', () => {
+    const v = okView(ok([req('SUP-1')]));
+    expect(v.rows[0].slaLabel).toBe('no SLA');
+  });
+
+  it('shows the priority name and impact level (AC-6)', () => {
+    const v = okView(ok([req('SUP-1')], 'Medium'));
+    expect(v.priorityText).toBe('Medium');
+    expect(v.impactLevel).toBe('Low');
+  });
+
+  it('shows No priority when the bug has none', () => {
+    expect(okView(ok([req('SUP-1')], null)).priorityText).toBe('No priority');
+  });
+
+  it('shows the mismatch warning only when mismatch is true (AC-7)', () => {
+    const many = Array.from({ length: 4 }, (_, i) =>
+      req(`SUP-${i + 1}`, { organizations: [{ id: `o${i}`, name: `Org ${i}` }] }),
+    );
+    const flagged = okView(ok(many, 'Low'));
+    expect(flagged.showMismatch).toBe(true);
+    expect(flagged.mismatchText).toBe('Priority mismatch');
+    const clear = okView(ok(many, 'Critical'));
+    expect(clear.showMismatch).toBe(false);
+    expect(clear.mismatchText).toBeNull();
+  });
+
+  it('says the priority is not recognised and shows no warning (AC-10)', () => {
+    const v = okView(ok([req('SUP-1')], 'Urgent'));
+    expect(v.priorityNote).toBe("Priority 'Urgent' is not recognised, so no mismatch check was made.");
+    expect(v.showMismatch).toBe(false);
+    expect(v.impactLevel).toBe('Low');
+  });
+
+  it('has no priority note for a recognised priority', () => {
+    expect(okView(ok([req('SUP-1')], 'Low')).priorityNote).toBeNull();
+  });
+
+  it('lists organizations with counts and the no-organization line separately (AC-29, AC-30)', () => {
+    const a = { id: 'a', name: 'Acme' };
+    const b = { id: 'b', name: 'Beta' };
+    const v = okView(
+      ok([req('SUP-1', { organizations: [a] }), req('SUP-2', { organizations: [b] }), req('SUP-3', { organizations: [a] }), req('SUP-4')]),
+    );
+    expect(v.organizationCountText).toBe('2');
+    expect(v.organizations).toEqual([
+      { name: 'Acme', countText: '2' },
+      { name: 'Beta', countText: '1' },
+    ]);
+    expect(v.noOrganizationText).toBe('No organization: 1');
+    expect(v.rows.find((r) => r.key === 'SUP-4')?.organizationsText).toBe('No organization');
+  });
+
+  it('has no no-organization line when every request has one', () => {
+    const v = okView(ok([req('SUP-1', { organizations: [{ id: 'a', name: 'Acme' }] })]));
+    expect(v.noOrganizationText).toBeNull();
+  });
+
+  it('shows the nearest breach as key and remaining time (AC-31)', () => {
+    const v = okView(ok([req('L1', { sla: { kind: 'running', breachAtMs: NOW + 90 * 60_000 } })]));
+    expect(v.nearestBreachText).toBe('L1 in 1 h 30 m');
+  });
+
+  it('shows No running SLA when nothing is running (AC-31)', () => {
+    expect(okView(ok([req('SUP-1')])).nearestBreachText).toBe('No running SLA');
+  });
+
+  it('shows the viewer notice in every state (AC-12)', () => {
+    const states: PanelResult[] = [
+      ok([req('SUP-1')]),
+      { state: 'jsm-missing' },
+      { state: 'not-engineering' },
+      { state: 'not-visible' },
+      { state: 'error', retryable: true, message: 'x' },
+    ];
+    for (const s of states) expect(toPanelViewModel(s).notice).toBe(VIEWER_NOTICE);
+    expect(VIEWER_NOTICE).toBe('Figures are based on customer requests you can view.');
+  });
+
+  it('shows Requires Jira Service Management as information, not an error (AC-40)', () => {
+    expect(toPanelViewModel({ state: 'jsm-missing' })).toMatchObject({
+      kind: 'info',
+      message: 'Requires Jira Service Management',
+    });
+  });
+
+  it('shows a retryable error with no figures (AC-44)', () => {
+    const v = toPanelViewModel({ state: 'error', retryable: true, message: 'ignored raw text' });
+    expect(v).toMatchObject({ kind: 'error', retry: true, message: 'Could not load customer requests. Try again.' });
+    expect(Object.keys(v)).not.toContain('openCountText');
+  });
+
+  it('explains non-engineering and not-visible work items', () => {
+    expect(toPanelViewModel({ state: 'not-engineering' })).toMatchObject({ message: 'ChurnShield analyses engineering work items.' });
+    expect(toPanelViewModel({ state: 'not-visible' })).toMatchObject({ message: 'You cannot view this work item.' });
+  });
+
+  it('adds a note when only the first 50 linked requests were evaluated', () => {
+    expect(okView(ok([req('SUP-1')], 'Low', true)).truncatedNote).toBe('Only the first 50 linked requests were evaluated.');
+    expect(okView(ok([req('SUP-1')], 'Low', false)).truncatedNote).toBeNull();
+  });
+
+  it('is pure: the same result gives the same view', () => {
+    const r = ok([req('SUP-1')]);
+    expect(toPanelViewModel(r)).toEqual(toPanelViewModel(r));
+  });
+});
