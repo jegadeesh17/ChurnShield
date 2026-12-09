@@ -1,10 +1,11 @@
-﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ForgeReconciler, { Button, Inline, SectionMessage, Spinner, Stack, Text } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import type { PanelResult } from '../services/impact-service';
 import { toPanelViewModel, type PanelViewModel } from './view-model';
 import { ImpactSummary } from './components/ImpactSummary';
 import { RequestTable } from './components/RequestTable';
+import { FindMatches } from './components/FindMatches';
 
 const REFRESH_THROTTLE_MS = 10_000;
 
@@ -59,6 +60,7 @@ const App = () => {
           {vm.rows.length > 0 ? <RequestTable rows={vm.rows} /> : null}
         </>
       ) : null}
+      {vm.kind === 'ok' ? <FindMatches /> : null}
       <Text>{vm.notice}</Text>
       {vm.kind === 'ok' ? <Text>{vm.evaluatedAtText}</Text> : null}
       <Inline space="space.100" alignBlock="center">

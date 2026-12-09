@@ -94,3 +94,12 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
     }
   }
 }
+
+export const FIND_MATCHES_LABEL = 'Find hidden matches';
+export const ROVO_HELPER_TEXT = 'Opens Rovo chat. Requires Rovo.';
+export const ROVO_MANUAL_INSTRUCTION = 'Open Rovo chat, choose ChurnShield, and paste:';
+
+/** The first message sent to the ChurnShield agent for a bug (AC-13). */
+export function findMatchesPrompt(bugKey: string): string {
+  return `Find open customer requests that describe the same problem as bug ${bugKey} and are not linked to it yet.`;
+}

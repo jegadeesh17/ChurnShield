@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeImpact, type ImpactRequest } from '../../../src/domain/impact';
 import type { PanelResult } from '../../../src/services/impact-service';
-import { formatDuration, toPanelViewModel, VIEWER_NOTICE } from '../../../src/frontend/view-model';
+import { findMatchesPrompt, formatDuration, toPanelViewModel, VIEWER_NOTICE } from '../../../src/frontend/view-model';
 
 const NOW = Date.UTC(2026, 11, 15, 10, 0, 0);
 const H = 3_600_000;
@@ -161,5 +161,13 @@ describe('panel view model', () => {
   it('is pure: the same result gives the same view', () => {
     const r = ok([req('SUP-1')]);
     expect(toPanelViewModel(r)).toEqual(toPanelViewModel(r));
+  });
+});
+
+describe('findMatchesPrompt', () => {
+  it('names the bug key in the exact starting message (AC-13)', () => {
+    expect(findMatchesPrompt('ENG-42')).toBe(
+      'Find open customer requests that describe the same problem as bug ENG-42 and are not linked to it yet.',
+    );
   });
 });
