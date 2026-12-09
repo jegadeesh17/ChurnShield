@@ -12,7 +12,15 @@ const SERVICE_DESK_ID = '1';
  * Behaviour every DemoDataPort adapter must show. Run against the in-memory fake
  * and against the live adapter replaying recorded fixtures.
  */
-export function runDemoDataContract(adapterName: string, makePort: (scenario: ScenarioName) => Port): void {
+export function runDemoDataContract(
+  adapterName: string,
+  makePort: (scenario: ScenarioName) => Port,
+  /** DemoDataPort methods the adapter implements. A test runs only when every method it uses is listed. Default: all. */
+  methods?: readonly (keyof DemoDataPort)[],
+): void {
+  const test = (uses: readonly (keyof DemoDataPort)[], name: string, fn: () => Promise<void>): void => {
+    if (!methods || uses.every((m) => methods.includes(m))) it(name, fn);
+  };
   const fresh = () => makePort('three-linked');
   const newBug = (port: Port) =>
     port.createBug({
@@ -31,42 +39,42 @@ export function runDemoDataContract(adapterName: string, makePort: (scenario: Sc
     });
 
   describe(`DemoDataPort contract: ${adapterName}`, () => {
-    it('isSiteAdmin reports whether the user can administer Jira', async () => {
+    test(['isSiteAdmin'], 'isSiteAdmin reports whether the user can administer Jira', async () => {
       expect(await fresh().isSiteAdmin()).toBe(true);
     });
 
-    it('listCreatableProjects lists engineering projects and no service project', async () => {
+    test(['listCreatableProjects'], 'listCreatableProjects lists engineering projects and no service project', async () => {
       const projects = await fresh().listCreatableProjects();
       expect(projects.map((p) => p.key)).toContain(ENG);
       expect(projects.map((p) => p.key)).not.toContain('SUP');
     });
 
-    it('findRequestType returns a request type id for a service desk and null for an unknown one', async () => {
+    test(['findRequestType'], 'findRequestType returns a request type id for a service desk and null for an unknown one', async () => {
       const port = fresh();
       expect(await port.findRequestType(SERVICE_DESK_ID)).toEqual(expect.any(String));
       expect(await port.findRequestType('does-not-exist')).toBeNull();
     });
 
-    it('findBugIssueType returns the Bug type for an engineering project and null for a service project', async () => {
+    test(['findBugIssueType'], 'findBugIssueType returns the Bug type for an engineering project and null for a service project', async () => {
       const port = fresh();
       expect(await port.findBugIssueType(ENG)).toEqual({ id: expect.any(String), name: 'Bug' });
       expect(await port.findBugIssueType('SUP')).toBeNull();
     });
 
-    it('findPriority returns the first listed priority that exists, as the site spells it', async () => {
+    test(['findPriority'], 'findPriority returns the first listed priority that exists, as the site spells it', async () => {
       const port = fresh();
       expect(await port.findPriority(['nonexistent', 'low', 'Lowest'])).toBe('Low');
       expect(await port.findPriority(['nonexistent'])).toBeNull();
     });
 
-    it('createBug returns a key in the engineering project and the bug can be read back', async () => {
+    test(['createBug'], 'createBug returns a key in the engineering project and the bug can be read back', async () => {
       const port = fresh();
       const key = await newBug(port);
       expect(key).toMatch(/^ENG-\d+$/);
       expect((await port.getBug(key)).priorityName).toBe('Low');
     });
 
-    it('createRequest returns a key in the service project and the request is a service request', async () => {
+    test(['createRequest'], 'createRequest returns a key in the service project and the request is a service request', async () => {
       const port = fresh();
       const key = await newRequest(port);
       expect(key).toMatch(/^SUP-\d+$/);
@@ -74,7 +82,7 @@ export function runDemoDataContract(adapterName: string, makePort: (scenario: Sc
       expect(request.isServiceRequest).toBe(true);
     });
 
-    it('readSeedEvidence returns an undefined property when no markers were set', async () => {
+    test(['createRequest', 'readSeedEvidence'], 'readSeedEvidence returns an undefined property when no markers were set', async () => {
       const port = fresh();
       const key = await newRequest(port);
       const evidence = await port.readSeedEvidence(key);
@@ -82,7 +90,7 @@ export function runDemoDataContract(adapterName: string, makePort: (scenario: Sc
       expect(evidence.projectKey).toBe('SUP');
     });
 
-    it('setSeedMarkers is read back by readSeedEvidence with reporter, created time and project', async () => {
+    test(['createRequest', 'setSeedMarkers', 'readSeedEvidence'], 'setSeedMarkers is read back by readSeedEvidence with reporter, created time and project', async () => {
       const port = fresh();
       const key = await newRequest(port);
       await port.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'L1' });
@@ -93,7 +101,7 @@ export function runDemoDataContract(adapterName: string, makePort: (scenario: Sc
       expect(evidence.projectKey).toBe('SUP');
     });
 
-    it('setSeedMarkers sets the Organizations field when an organization is given', async () => {
+    test(['createOrganization', 'createRequest', 'setSeedMarkers'], 'setSeedMarkers sets the Organizations field when an organization is given', async () => {
       const port = fresh();
       const org = await port.createOrganization('Acme Analytics [demo]', SERVICE_DESK_ID);
       const key = await newRequest(port);
@@ -102,11 +110,11 @@ export function runDemoDataContract(adapterName: string, makePort: (scenario: Sc
       expect(request.organizations.map((o) => o.id)).toEqual([org.id]);
     });
 
-    it('readSeedEvidence throws NotVisibleError for an unknown key', async () => {
+    test(['readSeedEvidence'], 'readSeedEvidence throws NotVisibleError for an unknown key', async () => {
       await expect(fresh().readSeedEvidence('SUP-9999')).rejects.toBeInstanceOf(NotVisibleError);
     });
 
-    it('findBySeedLabel returns marked work items only', async () => {
+    test(['createRequest', 'setSeedMarkers', 'findBySeedLabel'], 'findBySeedLabel returns marked work items only', async () => {
       const port = fresh();
       const marked = await newRequest(port, 'Marked');
       await newRequest(port, 'Unmarked');
@@ -114,7 +122,7 @@ export function runDemoDataContract(adapterName: string, makePort: (scenario: Sc
       expect(await port.findBySeedLabel()).toEqual([marked]);
     });
 
-    it('findBySummary matches the exact summary reported by the current user and created since the cutoff', async () => {
+    test(['createRequest', 'findBySummary'], 'findBySummary matches the exact summary reported by the current user and created since the cutoff', async () => {
       const port = fresh();
       const key = await newRequest(port, 'Exact summary');
       await newRequest(port, 'Exact summary and more');
@@ -123,7 +131,7 @@ export function runDemoDataContract(adapterName: string, makePort: (scenario: Sc
       expect(await port.findBySummary(ENG, 'Exact summary', 0)).toEqual([]);
     });
 
-    it('organizations can be created, found, counted and deleted; a new one has no users', async () => {
+    test(['findOrganizationByName', 'createOrganization', 'countOrganizationUsers', 'deleteOrganization'], 'organizations can be created, found, counted and deleted; a new one has no users', async () => {
       const port = fresh();
       expect(await port.findOrganizationByName('Globex Retail [demo]')).toBeUndefined();
       const org = await port.createOrganization('Globex Retail [demo]', SERVICE_DESK_ID);
@@ -133,20 +141,20 @@ export function runDemoDataContract(adapterName: string, makePort: (scenario: Sc
       expect(await port.findOrganizationByName('Globex Retail [demo]')).toBeUndefined();
     });
 
-    it('addPublicComment succeeds on a request and throws NotVisibleError on an unknown key', async () => {
+    test(['createRequest', 'addPublicComment'], 'addPublicComment succeeds on a request and throws NotVisibleError on an unknown key', async () => {
       const port = fresh();
       const key = await newRequest(port);
       await expect(port.addPublicComment(key, 'Thanks, we are investigating.')).resolves.toBeUndefined();
       await expect(port.addPublicComment('SUP-9999', 'x')).rejects.toBeInstanceOf(NotVisibleError);
     });
 
-    it('moveToWaitingForCustomer reports whether the transition was available', async () => {
+    test(['createRequest', 'moveToWaitingForCustomer'], 'moveToWaitingForCustomer reports whether the transition was available', async () => {
       const port = fresh();
       const key = await newRequest(port);
       expect(typeof (await port.moveToWaitingForCustomer(key))).toBe('boolean');
     });
 
-    it('deleteIssue removes the work item and throws NotVisibleError for an unknown key', async () => {
+    test(['createBug', 'deleteIssue'], 'deleteIssue removes the work item and throws NotVisibleError for an unknown key', async () => {
       const port = fresh();
       const key = await newBug(port);
       await port.deleteIssue(key);

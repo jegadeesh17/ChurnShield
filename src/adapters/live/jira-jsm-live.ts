@@ -196,7 +196,7 @@ export class LiveJiraJsm implements JiraJsmPort {
   }
 
   /** The Organizations custom field id differs per site: found once, kept for 24 hours. */
-  private async getOrganizationsFieldId(): Promise<string | null> {
+  protected async getOrganizationsFieldId(): Promise<string | null> {
     const cached = await this.deps.store.get<OrgFieldCache>(ORG_FIELD_CACHE_KEY);
     const now = this.deps.clock();
     if (cached && now - cached.savedAtMs <= ORG_FIELD_TTL_MS) return cached.fieldId;
