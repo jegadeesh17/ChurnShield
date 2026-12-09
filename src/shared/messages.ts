@@ -27,3 +27,16 @@ export const NO_REQUEST_TYPE =
   'No service project has a request type that needs only a summary and a description. Add such a request type to a service project, then reload this page.';
 export const NO_ENGINEERING_PROJECT =
   'No Jira software project is available to create the demo bug in. Create a software project, then reload this page.';
+
+/** Seeder progress texts. Fixed strings only; no item names or customer data. */
+export const SEED_ALREADY_PRESENT = 'Demo data is already present.';
+export const SEED_BUSY = 'Another demo data operation is running. Try again in a minute.';
+export const SEED_REMOVING = 'Demo data is being removed. Finish removing it first.';
+export const SEED_LOADED = 'Demo data loaded.';
+export const SEED_PHASE_MESSAGES = {
+  organizations: 'Creating demo organizations.',
+  bug: 'Creating the demo bug.',
+  requests: 'Creating demo customer requests.',
+  markers: 'Marking demo items.',
+  links: 'Linking requests to the bug.',
+} as const;

@@ -149,9 +149,8 @@ describe('seeder status', () => {
     await expect(seeder.status()).rejects.toBeInstanceOf(TransientApiError);
   });
 
-  it('loadStep and removeStep are not implemented yet', async () => {
+  it('removeStep is not implemented yet', async () => {
     const { seeder } = setup();
-    await expect(seeder.loadStep({ serviceDeskId: '1', engineeringProjectKey: 'PLAT' })).rejects.toThrow('not implemented');
     await expect(seeder.removeStep()).rejects.toThrow('not implemented');
   });
 });
