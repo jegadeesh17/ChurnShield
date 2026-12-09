@@ -1,6 +1,6 @@
 /** Limits and thresholds. No secrets live here. */
 
-export const NEAR_BREACH_THRESHOLD_MS = 4 * 60 * 60 * 1000;
+export { NEAR_BREACH_THRESHOLD_MS } from './domain/impact';
 export const MAX_LINKED_REQUESTS = 50;
 export const SLA_CONCURRENCY = 5;
 export const CANDIDATE_LIMIT = 20;

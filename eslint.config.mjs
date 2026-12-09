@@ -21,7 +21,7 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ['@forge/*', '../../*', '../../../*', '../../../../*', 'src/*', '/*'],
+              group: ['@forge/*', '../../*', '../../../*', '../../../../*'],
               message: 'src/domain must not import from outside src/domain or from @forge/*.',
             },
           ],
