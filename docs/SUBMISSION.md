@@ -31,3 +31,9 @@ The Breached and Near breach counts and the nearest SLA breach time come from yo
 - SLA states depend on the project's SLA goals; the demo data cannot force a breached SLA.
 - Drafts come from a language model. In 5 test drafts nothing from internal comments or assignees appeared, but 5 runs cannot rule out a rare slip, so read every draft before you use it.
 - Full instructions with a checklist: https://github.com/jegadeesh17/ChurnShield/blob/main/docs/TESTING.md
+
+## Why this is new
+
+Jira shows a bug's priority. Jira Service Management shows each customer request and its SLA. Out of the box, neither weighs the requests behind a bug against that priority, and linking requests to a bug is manual, so reports that customers write in different words often never reach it.
+
+ChurnShield adds two things. First, a customer- and SLA-weighted priority mismatch across JSM and Jira: open linked requests, their SLA state and the number of distinct customer organizations are scored by a fixed, deterministic formula, then compared with the bug's priority. Second, a Rovo agent finds open requests that describe the same problem but are not linked, and links only the ones a person confirms. It never changes priority and never contacts customers.
