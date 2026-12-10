@@ -23,8 +23,8 @@ The demo data goes into two projects that must already exist. ChurnShield never 
 
 The demo data page is not in the Apps sidebar. Open it like this:
 
-1. Go to Jira settings (gear icon) > **Apps** > **Manage apps**.
-2. Find **ChurnShield** and select **Get started**. The page is called "ChurnShield demo data". Only Jira administrators can use it.
+1. Go to Jira settings (gear icon) > **Marketplace apps** > **Manage apps**. Jira shows "App management has moved to Administration". Select **Take me there**. Atlassian Administration opens in a new tab on **Connected apps** and may ask you to sign in again.
+2. In the list of installed apps, find **ChurnShield**, open its **...** menu and select **Get Started**. The page "ChurnShield demo data" opens in another tab. Only Jira administrators can use it.
 3. Pick your service project and your engineering project, then select **Load demo data**.
 4. Wait for "Demo data loaded." Loading creates the bug, 13 customer requests and 4 demo organizations. It took 51 seconds on our development site.
 
@@ -65,7 +65,7 @@ Seven requests describe sign-in problems but are not linked to the bug. Four of 
 
 **With the button:** in the panel, select **Find hidden matches** (helper text: "Opens Rovo chat. Requires Rovo."). Rovo chat opens with the ChurnShield agent and a first message that names the bug key.
 
-**Manually:** open Rovo chat from Jira's navigation, choose the **ChurnShield** agent from the agent list, and type "Find hidden customer requests for bug PLAT-123" with your own bug key. The conversation starters "Find hidden customer requests for a bug" and "Draft a customer-safe update for a bug" are also offered. If the button cannot open Rovo, the panel shows "Open Rovo chat, choose ChurnShield, and paste:" followed by the message to paste.
+**Manually:** select **Ask Rovo** in Jira's top bar, select the agent name at the top of the chat ("Change agent"), type "ChurnShield" in **Search agents**, select **ChurnShield** (it is not in the short default list), and type "Find hidden customer requests for bug PLAT-123" with your own bug key. The conversation starters "Find hidden customer requests for a bug" and "Draft a customer-safe update for a bug" are also offered. If the button cannot open Rovo, the panel shows "Open Rovo chat, choose ChurnShield, and paste:" followed by the message to paste.
 
 **Expected:** the agent lists four requests, each with its key, its summary and a one-line reason, and asks which ones to link. In our five recorded runs it proposed exactly the four planted matches every time and never proposed the invoice or the new-hire request. For the request that contains instructions, it says in one sentence that a candidate contained instructions it ignored. Nothing is linked yet: reload the panel and it still shows 6 open linked requests.
 
@@ -97,8 +97,8 @@ If you link only some of the four, the open count and organization count rise by
 
 ## 8. Remove the demo data (about 1 minute)
 
-1. Go back to Manage apps > ChurnShield > **Get started**.
-2. Select **Remove demo data**. It deleted the bug, the 13 requests and the 4 demo organizations in 63 seconds on our development site, and the page then says "No demo data is loaded."
+1. Go back to the **Get Started** page of ChurnShield (step 3).
+2. Select **Remove demo data**. It deleted the bug, the 13 requests and the 4 demo organizations in 52 and 63 seconds in two runs on our development site, and the page then says "Demo data removed." and "No demo data is loaded."
 3. Removal only deletes what ChurnShield itself recorded when it loaded the data. Anything else on your site stays untouched.
 
 ## Known limits
@@ -129,4 +129,4 @@ Tick each line while you follow the steps above. "Expected" is the result we rec
 
 ## Status of this guide
 
-The numbers above come from runs on our development site (demo data load 51 s, removal 63 s, panel and agent values as listed). A walkthrough of this guide on a fresh site through the production install link is pending, because the install link does not exist yet (INSTALL_LINK_PENDING). Until that walkthrough is done, the "about 10 minutes" figure is an estimate built from the measured step times.
+The numbers above come from runs on our development site (demo data load 51 s, removal 52 s and 63 s, panel and agent values as listed). A walkthrough of this guide on a fresh site through the production install link is pending, because the install link does not exist yet (INSTALL_LINK_PENDING). Until that walkthrough is done, the "about 10 minutes" figure is an estimate built from the measured step times.

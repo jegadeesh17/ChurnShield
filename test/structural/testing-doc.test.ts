@@ -26,7 +26,7 @@ describe('testing instructions', () => {
     expect(doc).toContain('Observed SLA states');
   });
 
-  it.each(['collapsed', 'Rovo chat', 'View app actions', 'Get started', 'Confirm selected'])(
+  it.each(['collapsed', 'Rovo chat', 'View app actions', 'Get Started', 'Confirm selected'])(
     'covers the platform quirk or step %s (AC-54)',
     (phrase) => {
       expect(doc).toContain(phrase);

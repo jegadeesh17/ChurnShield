@@ -6,7 +6,7 @@ Timing rule: narration is timed at 140 words per minute (2.33 words per second),
 
 ## Before recording
 
-1. Use a demo site with Jira, JSM and Rovo. Load the demo data on the app page (Manage apps > ChurnShield > Get started). Use only the fictitious seeded names (Acme Analytics [demo], Globex Retail [demo], Initech Health [demo], Umbrella Logistics [demo]). Keep other projects, customer names and the site address out of frame.
+1. Use a demo site with Jira, JSM and Rovo. Load the demo data on the app page (Manage apps > Take me there > Connected apps > ChurnShield > ... menu > Get Started). Use only the fictitious seeded names (Acme Analytics [demo], Globex Retail [demo], Initech Health [demo], Umbrella Logistics [demo]). Keep other projects, customer names and the site address out of frame.
 2. Record the panel on the seeded bug first (6 open, 3 organizations plus 1 with none, Critical, Priority mismatch). You cut this clip into scene 3 as the "before" view.
 3. Remove or hide any other apps and notifications. Use a clean browser window at 1920 x 1080.
 4. Rehearse scenes 1 to 5 once so the agent's answers are known, then record. If the agent is slow, cut the wait; the pauses below already assume the cut.
@@ -20,7 +20,7 @@ Timing rule: narration is timed at 140 words per minute (2.33 words per second),
 | 3 | 1:11 | 25.1 s | Cut to the saved "before" panel (6 open, 3 organizations, Critical, Priority mismatch, priority Low). Then reload the live panel: 10 open, 4 organizations, Critical. | 47 | 5 s for the reload |
 | 4 | 1:36 | 15.9 s | Panel organization list, the nearest SLA breach line, the Jira priority still Low. | 30 | 3 s |
 | 5 | 1:52 | 32.1 s | Rovo chat: ask for a customer update. The draft appears and ends with "Review and edit before sending." The bug has no new comment. | 61 | 6 s while the draft appears |
-| 6 | 2:24 | 20.0 s | Manage apps > ChurnShield > Get started. Time-lapse of **Load demo data** and **Remove demo data** (the real load takes about 1 minute; the clip is sped up and says so). | 42 | 2 s |
+| 6 | 2:24 | 20.0 s | Connected apps > ChurnShield > Get Started. Time-lapse of **Load demo data** and **Remove demo data** (the real load takes about 1 minute; the clip is sped up and says so). | 42 | 2 s |
 | 7 | 2:44 | 15.4 s | The bug with its panel, full screen. | 36 | 0 s |
 | 8 | 2:59 | 17.6 s | Title card: "ChurnShield. Runs on Atlassian. No external AI." | 34 | 3 s on the end card |
 
@@ -50,7 +50,7 @@ Read each scene at an even pace. Every scene's word count is in the table above.
 
 ### Scene 6: demo data in 20 seconds
 
-> To try this yourself, open Manage apps, ChurnShield, Get started. Load demo data creates a bug, thirteen requests and four demo organizations. Remove demo data deletes only what the app created. Loading takes about a minute, so this clip is sped up.
+> To try this yourself, open Connected apps, ChurnShield, Get Started. Load demo data creates a bug, thirteen requests and four demo organizations. Remove demo data deletes only what the app created. Loading takes about a minute, so this clip is sped up.
 
 ### Scene 7: why it matters
 

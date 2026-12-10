@@ -11,7 +11,7 @@ Install link: INSTALL_LINK_PENDING
 You need a Jira Cloud site where you are a site administrator, with a JSM service project and a Jira software project already created. Total time: about 10 minutes. All names in the demo data are fictitious.
 
 1. Install the app from the link above and accept the "Allow access" prompt if Jira shows one.
-2. Open Jira settings > Apps > Manage apps > ChurnShield > **Get started**. This "ChurnShield demo data" page is not in the Apps sidebar. Pick your service project and your engineering project, then select **Load demo data**. It takes about 1 minute (51 seconds on our development site). The page then lists the bug, 6 linked requests, 7 unlinked requests, 4 organizations and the observed SLA states.
+2. Open Jira settings > Marketplace apps > Manage apps > **Take me there** (Connected apps), then ChurnShield > **...** menu > **Get Started**. This "ChurnShield demo data" page is not in the Apps sidebar. Pick your service project and your engineering project, then select **Load demo data**. It takes about 1 minute (51 seconds on our development site). The page then lists the bug, 6 linked requests, 7 unlinked requests, 4 organizations and the observed SLA states.
 3. Open the sample bug (its key is on that page). The ChurnShield panel is hidden until you open it and may start collapsed: select **View app actions** under the title, then **ChurnShield**.
 4. Check the panel against the expected values below.
 5. In the panel select **Find hidden matches**. Rovo chat opens with the ChurnShield agent. If it does not, open Rovo chat manually, choose ChurnShield and type "Find hidden customer requests for bug" with your bug key. The agent proposes four requests with a one-line reason each and links nothing yet.
