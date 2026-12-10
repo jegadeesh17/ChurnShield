@@ -4,7 +4,9 @@ Status: FROZEN
 
 How ChurnShield is built: modules, interfaces, manifest, data flows, scoring rules, tests and risks. Requirements live in the [specification](SPEC.md); the reasons behind each choice live in [decisions](DECISIONS.md).
 
-Last updated: 2026-12-09.
+Last updated: 2026-12-10.
+
+Change 2026-12-10: seeder step outcome, partial-load target and optional load target added to the [Seeder](#seeder-srcservicesseeder) and [Admin page](#admin-page-srcresolversadmints-srcfrontendadmintsx) interfaces ([ADR-0023](DECISIONS.md#adr-0023-honest-step-outcomes-and-partial-load-details-on-the-demo-data-page)).
 
 ## Overview
 
@@ -255,6 +257,10 @@ Hides: the field allowlist (the REST call requests only those fields and the map
 
 ```ts
 export interface SeedTarget { serviceDeskId: string; engineeringProjectKey: string }
+export interface SeedTargetView {    // the projects a recorded load uses; display only (ADR-0023)
+  serviceProjectKey: string; serviceProjectName: string;
+  engineeringProjectKey: string; engineeringProjectName: string;
+}
 export interface SeedStatusView {
   jsm: 'available' | 'missing';
   serviceDesks: ServiceDesk[]; engineeringProjects: { key: string; name: string }[];
@@ -262,16 +268,37 @@ export interface SeedStatusView {
   created: { bug?: string; linked: string[]; unlinked: string[]; organizations: string[] };
   observedSla?: { breached: number; nearBreach: number; onTrack: number; paused: number; noSla: number };
   blockedReason?: string;            // AC-39, AC-41
+  foundNotDeleted?: string[];        // AC-36: labelled issues reported, never deleted
+  target?: SeedTargetView;           // set whenever state is not 'none' (ADR-0023)
+  startedByYou?: boolean;            // set with target: the caller is the admin who started the load (ADR-0023)
 }
-export interface SeedProgress { done: boolean; phase: string; message: string; status: SeedStatusView }
+export type SeedOutcome = 'success' | 'warning' | 'refused';
+export interface SeedProgress {
+  done: boolean; phase: string; message: string;
+  outcome: SeedOutcome;              // required on every step result (ADR-0023)
+  status: SeedStatusView;
+}
 export function createSeeder(d: { port: DemoDataPort & JiraJsmPort; store: KeyValueStore;
   clock: () => number; newId: () => string;
   accountId: string }): {          // from the Forge invocation context only, never from client input
   status(): Promise<SeedStatusView>;
-  loadStep(target: SeedTarget): Promise<SeedProgress>;
+  loadStep(target?: SeedTarget): Promise<SeedProgress>;  // ignored when a ledger exists; required when none does
   removeStep(): Promise<SeedProgress>;
 };
 ```
+
+**Step outcome** (`outcome`, ADR-0023). The seeder sets it next to `message` on every return path; the page never derives it from message text.
+
+| Result | `outcome` |
+|---|---|
+| Any step with `done: false` (work continues) | `success` |
+| Loaded; demo data already present (AC-35); removed; nothing to remove | `success` |
+| Loaded with unresolved items; removed with items found, not deleted; no ledger but labelled issues found, not deleted (AC-36) | `warning` |
+| Busy (another run holds the lock); removal in progress; a partial load started by another admin; invalid or missing project choice; blocked (AC-39, AC-41) | `refused` (this step changed nothing) |
+
+An unexpected failure is not a `SeedProgress`: the admin resolver returns its error envelope (`ok: false`, fixed message per code), which the page shows as an error.
+
+**Partial-load target** (ADR-0023). `target` comes from the ledger's recorded `serviceProjectKey` and `engineeringProjectKey`; each name is looked up in the lists already read for this call and falls back to the key when the current admin cannot see that project. The ledger stores no names. `startedByYou` is `hashAccount(ledger.seedId, accountId) === ledger.loadedByHash`, computed on the server; no account ID, hash or `seedId` is ever returned to the page ([ADR-0022](DECISIONS.md#adr-0022-storage-contents-including-pseudonymous-user-references)).
 
 `DemoDataPort` (same live and fake adapters) adds: `isSiteAdmin` (`GET /rest/api/3/mypermissions?permissions=ADMINISTER`), `listCreatableProjects`, `findRequestType`, `findBugIssueType`, `findPriority`, `createBug`, `createRequest`, `setSeedMarkers` (labels, `churnshield-seed` issue property, Organizations field), `readSeedEvidence` (property, reporter account ID, created time, project key), `findBySeedLabel`, `findBySummary`, `findOrganizationByName`, `createOrganization`, `countOrganizationUsers`, `deleteOrganization`, `addPublicComment`, `moveToWaitingForCustomer`, `deleteIssue`. Hides: the dataset, ledger, step budget, recovery and the deletion-proof rules in [Seeder design](#seeder-design). A structural test allows `DemoDataPort` imports only in `src/services/seeder/**`, `src/resolvers/admin.ts` and the adapters.
 
@@ -293,7 +320,16 @@ Resolver: `getImpact()` takes no client input; the bug key comes from `req.conte
 
 ### Admin page (`src/resolvers/admin.ts`, `src/frontend/admin.tsx`)
 
-Resolver functions: `getSeedStatus()`, `seedStep({ serviceDeskId, engineeringProjectKey })`, `removeStep()`. Each first calls `isSiteAdmin` as the user and returns a fixed "Only Jira administrators can manage demo data." when false, so the page's admin-only placement is not the only check. Each catches every error and returns a fixed message per error code. The frontend calls the step function in a loop until `done`, showing `phase` and `message`, then lists created keys and observed SLA states. "Load demo data" is disabled with the `blockedReason` when JSM is missing or no eligible project exists.
+Resolver functions: `getSeedStatus()`, `seedStep({ serviceDeskId?, engineeringProjectKey? })`, `removeStep()`. Each first calls `isSiteAdmin` as the user and returns a fixed "Only Jira administrators can manage demo data." when false, so the page's admin-only placement is not the only check. Each catches every error and returns a fixed message per error code. `seedStep` accepts both picks or neither: both strings become a `SeedTarget`, neither becomes `loadStep()` with no target, and anything else is invalid input. The frontend calls the step function in a loop until `done`, showing `phase` and `message`, then lists created keys and observed SLA states. "Load demo data" is disabled with the `blockedReason` when JSM is missing or no eligible project exists.
+
+**Step notice** (ADR-0023): the notice for a finished step takes its appearance from `outcome`: `success` as a success notice, `warning` as a warning notice, `refused` as an error notice. The resolver's error envelope (`ok: false`) is also an error notice. The notice title states the outcome in words, so colour is never the only signal. The page never chooses an appearance from message text.
+
+**Partial load** (`state: 'partial'`, AC-35, AC-37): the page shows which projects the load uses, from `target` ("Uses <service project name> (<KEY>) and <engineering project name> (<KEY>)"), and hides the project pickers; the recorded projects are used whatever is picked.
+
+- When `startedByYou` is true, the hint reads "Load again to finish it, or remove it." "Load demo data" is enabled without any picks and sends no target; "Remove demo data" is enabled.
+- When `startedByYou` is false, the page says that only the admin who started this load can finish it, and that "Remove demo data" works for any Jira administrator. "Load demo data" is disabled with that explanation; "Remove demo data" is enabled (AC-36). The server still refuses a load step from this admin with a `refused` outcome, so the disabled button is not the only check.
+
+**Loaded and removing** (`state: 'loaded'` or `'removing'`): the page also shows `target`, so the admin can see where the demo data lives; the pickers are not required.
 
 ### Logging (`src/shared/log.ts`)
 
@@ -569,7 +605,8 @@ Every description is 2–4 sentences of plausible customer text and ends with "(
 - Before each create, the item is recorded as `creating`; after the API returns, as `created` with its key; after labels, property and organization are set, as `marked`.
 - On a later step, a `creating` issue is recovered by JQL `project = <P> AND reporter = currentUser() AND summary ~ "\"<exact summary>\"" AND created >= <startedAt - 1m>`, adopted only when exactly one issue matches and the current user is the loading admin; otherwise it becomes `unresolved` (reported, never deleted) and a fresh item is not created. A `creating` organization is recovered by exact name and gets `createdByUs: true` only when `countOrganizationUsers` is 0 (the seeder never adds customers); otherwise `createdByUs: false`.
 - Links are created only if the bug's current links do not already include the request.
-- A fully loaded ledger makes "Load demo data" report "Demo data is already present" and create nothing.
+- A fully loaded ledger makes "Load demo data" report "Demo data is already present" and create nothing (`outcome: 'success'`).
+- A partial load continues only with the projects recorded in its ledger; the target sent with the step is ignored. Only the admin whose account hashes to `loadedByHash` can continue it; any other admin's load step is refused and changes nothing, and that admin can still remove the demo data ([ADR-0023](DECISIONS.md#adr-0023-honest-step-outcomes-and-partial-load-details-on-the-demo-data-page)).
 
 **Removal and deletion proof** (AC-36): labels and properties can be set by anyone with Edit permission, so they are evidence, never authority.
 

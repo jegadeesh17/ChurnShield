@@ -26,6 +26,7 @@ Why ChurnShield is built the way it is: one record per decision, oldest first. T
 | [ADR-0020](#adr-0020-untrusted-customer-text-and-an-injection-evaluation-case) | Untrusted customer text and an injection evaluation case | Accepted | 2026-12-09 |
 | [ADR-0021](#adr-0021-link-confirmation-with-spike-pass-criteria-and-a-per-user-fallback) | Link confirmation with spike pass criteria and a per-user fallback | Accepted | 2026-12-09 |
 | [ADR-0022](#adr-0022-storage-contents-including-pseudonymous-user-references) | Storage contents including pseudonymous user references | Accepted | 2026-12-09 |
+| [ADR-0023](#adr-0023-honest-step-outcomes-and-partial-load-details-on-the-demo-data-page) | Honest step outcomes and partial-load details on the demo data page | Accepted | 2026-12-10 |
 
 ## ADR-0001: Forge app in TypeScript with UI Kit
 
@@ -535,3 +536,38 @@ Forge KVS remains the only storage, behind the `KeyValueStore` interface. It hol
 ### Consequences
 
 The stored user references are pseudonymous or short-lived and disappear when demo data is removed or a proposal expires. Storage stays within the free allowance.
+
+## ADR-0023: Honest step outcomes and partial-load details on the demo data page
+
+Date: 2026-12-10
+Status: Accepted
+
+### Context
+
+The demo data page ([ADR-0011](#adr-0011-demo-data-page-as-a-jira-admin-page)) loads and removes demo data in short steps. In the frozen architecture each step returned only a message, so the page showed every finished step as a success: a refusal such as "another run is in progress" looked the same as a clean load, and a load that left unresolved items looked complete.
+
+Loading that was interrupted now continues only with the projects recorded in the installation's ledger, and only for the administrator who started it ([ADR-0018](#adr-0018-demo-data-removal-only-from-the-installation-ledger)). Any other administrator is refused but can still remove the demo data. The page could not show this: it did not know which projects the partial load uses, it still asked for both project choices although they are ignored, and it told every administrator to "load again to finish it", which is wrong for anyone but the one who started it. This affects AC-35, AC-36 and AC-37.
+
+The project owner approved this change on 2026-12-10. It amends the seeder and admin page interfaces in the frozen [architecture](ARCHITECTURE.md); it reverses no earlier decision, so no earlier ADR changes status.
+
+### Decision
+
+1. **Every step result states its outcome.** The seeder sets `outcome` on every result, next to the message: `success` when the requested work finished fully (including "demo data is already present", per AC-35, and any step that is still in progress); `warning` when it finished but left items unresolved or skipped; `refused` when the step changed nothing (another run in progress, removal in progress, a partial load started by another administrator, an invalid or missing project choice, or a blocked site). The page picks the notice's appearance from `outcome` alone.
+2. **The status shows where a recorded load lives.** When a ledger exists, the status includes the service project and engineering project it uses, as names and project keys. Names are looked up for the current administrator and fall back to the key when that administrator cannot see the project; the ledger itself stores no names.
+3. **The status says whether you started it.** `startedByYou` is worked out on the server by comparing the current administrator's hashed account with the hash recorded in the ledger. No account ID or hash is sent to the page ([ADR-0022](#adr-0022-storage-contents-including-pseudonymous-user-references)).
+4. **Project choices are optional once a load is recorded.** A load step may be sent with both project choices or with neither. With no ledger and no choices, the step is refused.
+5. **The page uses these fields.** On a partial load it shows the projects in use and hides the project choices. The administrator who started it sees "Load again to finish it, or remove it." Any other administrator sees that only the administrator who started it can finish it, and that "Remove demo data" works for them.
+
+All new fields are additive, and only the app's own admin page reads them.
+
+### Alternatives considered
+
+- Infer the notice's appearance from the message text on the page: brittle, because any edit to the wording can turn a refusal green without any test noticing.
+- Infer it from the step's `phase` label: phase names are internal, and the same "done" phase covers both a clean finish and a finish with unresolved items.
+- Send the loading administrator's account ID or hash to the page and compare there: puts a user identifier in the browser for no benefit, against ADR-0022.
+- Store project names in the ledger: names can be renamed in Jira, and it would change stored data; looking them up on each call reuses lists the page already loads.
+- Keep both project choices required on a partial load: makes the administrator choose projects that are then ignored, which misleads them.
+
+### Consequences
+
+Administrators can tell success, partial success and refusal apart without relying on colour, because each notice also states its outcome in words (AC-35, AC-36, AC-37). An administrator who did not start a partial load has a clear way forward: remove it. Every seeder return path must set `outcome`, so adding a new message also means choosing its outcome; tests check the mapping for every message and the page's notice appearance. An unexpected server error still returns the existing error envelope, which the page shows as an error notice.
