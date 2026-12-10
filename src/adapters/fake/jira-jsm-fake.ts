@@ -386,6 +386,8 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   }
   async createOrganization(name: string, serviceDeskId: string): Promise<OrganizationRef> {
     this.enter('createOrganization');
+    // Live JSM rejects an organization name that already exists.
+    if ([...this.organizations.values()].some((o) => o.name === name)) throw new ApiError(400);
     const id = String(this.nextOrganizationId++);
     this.organizations.set(id, { id, name, userCount: 0 });
     this.writeLog.push({ method: 'createOrganization', id, serviceDeskId });

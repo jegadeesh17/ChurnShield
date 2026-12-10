@@ -12,6 +12,7 @@ import {
   SEED_LOADED_WITH_UNRESOLVED,
   SEED_NOTHING_TO_REMOVE,
   SEED_NOTHING_TO_REMOVE_FOUND,
+  SEED_OTHER_ADMIN,
   SEED_PHASE_MESSAGES,
   SEED_REMOVE_PHASE_MESSAGES,
   SEED_REMOVED,
@@ -175,9 +176,6 @@ export function createSeeder(d: SeederDeps): Seeder {
       status: compose(lists, await loadLedger(d.store)),
     });
     if (lists.blockedReason) return stop('blocked', lists.blockedReason);
-    const desk = lists.serviceDesks.find((s) => s.id === target.serviceDeskId);
-    const projectKnown = lists.engineeringProjects.some((p) => p.key === target.engineeringProjectKey);
-    if (!desk || !projectKnown) return stop('invalid', MESSAGES['invalid-input']);
 
     const token = d.newId();
     if (!(await acquireLock(d.store, token, d.clock()))) return stop('busy', SEED_BUSY);
@@ -185,7 +183,17 @@ export function createSeeder(d: SeederDeps): Seeder {
       const existing = await loadLedger(d.store);
       if (existing?.status === 'loaded') return await stop('done', SEED_ALREADY_PRESENT);
       if (existing?.status === 'removing') return await stop('removing', SEED_REMOVING);
-      return await runLoad(lists, desk, target.engineeringProjectKey, existing, startMs);
+      if (existing) {
+        // A partial load continues with the targets and the owner recorded in its ledger; the current picks are ignored.
+        if (!isLoadingAdmin(existing)) return await stop('other-admin', SEED_OTHER_ADMIN);
+        return await runLoad(lists, existing, startMs);
+      }
+      const desk = lists.serviceDesks.find((s) => s.id === target.serviceDeskId);
+      const projectKnown = lists.engineeringProjects.some((p) => p.key === target.engineeringProjectKey);
+      if (!desk || !projectKnown) return await stop('invalid', MESSAGES['invalid-input']);
+      const created = newLedger(desk, target.engineeringProjectKey);
+      await saveLedger(d.store, created);
+      return await runLoad(lists, created, startMs);
     } catch (err) {
       if (err instanceof BlockedError) return await stop('blocked', MESSAGES.blocked);
       throw err;
@@ -194,15 +202,54 @@ export function createSeeder(d: SeederDeps): Seeder {
     }
   }
 
-  async function runLoad(
-    lists: Lists,
-    desk: ServiceDesk,
-    engineeringProjectKey: string,
-    existing: SeedLedger | undefined,
-    startMs: number,
-  ): Promise<SeedProgress> {
-    let ledger: SeedLedger = existing ?? newLedger(desk, engineeringProjectKey);
-    if (!existing) await saveLedger(d.store, ledger);
+  /**
+   * Settles every item an interrupted run left in `creating`, saving after each. An organization found by exact name
+   * is ours only when it has no customers. An issue is adopted only when it is provably ours: the loading admin, one
+   * exact match. Anything else is left alone. When nothing is found, a load creates the organization and a removal
+   * forgets it, because the create never landed.
+   */
+  async function recoverInterrupted(start: SeedLedger, mode: 'load' | 'remove'): Promise<SeedLedger> {
+    let ledger = start;
+    for (const [id, item] of Object.entries(start.items)) {
+      if (item.state !== 'creating') continue;
+      if (item.kind === 'organization') {
+        const name = id.slice(ORG_ITEM_PREFIX.length);
+        const found = await d.port.findOrganizationByName(name);
+        if (found) {
+          const customers = await d.port.countOrganizationUsers(found.id);
+          ledger = transitionItem(ledger, id, 'created', d.clock(), { orgId: found.id, createdByUs: customers === 0 });
+        } else if (mode === 'load') {
+          const org = await d.port.createOrganization(name, ledger.serviceDeskId);
+          ledger = transitionItem(ledger, id, 'created', d.clock(), { orgId: org.id, createdByUs: true });
+        } else {
+          const items = { ...ledger.items };
+          delete items[id];
+          ledger = { ...ledger, items, updatedAtMs: d.clock() };
+        }
+      } else if (item.kind === 'issue') {
+        const spec = DATASET.find((i) => i.id === id);
+        if (!spec || !isLoadingAdmin(ledger)) {
+          ledger = transitionItem(ledger, id, 'unresolved', d.clock());
+        } else {
+          const projectKey = spec.kind === 'bug' ? ledger.engineeringProjectKey : ledger.serviceProjectKey;
+          const matches = await d.port.findBySummary(projectKey, spec.summary, item.startedAtMs - RECOVERY_LOOKBACK_MS);
+          ledger =
+            matches.length === 1
+              ? transitionItem(ledger, id, 'created', d.clock(), { key: matches[0] })
+              : transitionItem(ledger, id, 'unresolved', d.clock());
+        }
+      } else continue;
+      await saveLedger(d.store, ledger);
+    }
+    return ledger;
+  }
+
+  /** Whether the current user is the administrator who started the load recorded in `ledger`. */
+  const isLoadingAdmin = (ledger: SeedLedger): boolean => hashAccount(ledger.seedId, d.accountId) === ledger.loadedByHash;
+
+  async function runLoad(lists: Lists, start: SeedLedger, startMs: number): Promise<SeedProgress> {
+    let ledger: SeedLedger = start;
+    const { serviceDeskId, engineeringProjectKey } = start;
     /**
      * Ledger changes are synchronous replacements of `ledger`, so concurrent workers never overwrite each other's
      * items in memory. Saves are queued and each one writes the newest `ledger`, so a slow older write can never
@@ -258,44 +305,6 @@ export function createSeeder(d: SeederDeps): Seeder {
     type PhaseResult = { complete: boolean; count: number };
     const isUnresolved = (id: string): boolean => ledger.items[id]?.state === 'unresolved';
 
-    /** An organization found by exact name is ours only when it has no customers; none found means the create never landed. */
-    async function recoverOrganization(id: string): Promise<void> {
-      const name = id.slice(ORG_ITEM_PREFIX.length);
-      const found = await d.port.findOrganizationByName(name);
-      if (!found) {
-        const org = await d.port.createOrganization(name, desk.id);
-        move(id, 'created', { orgId: org.id, createdByUs: true });
-        return;
-      }
-      const customers = await d.port.countOrganizationUsers(found.id);
-      move(id, 'created', { orgId: found.id, createdByUs: customers === 0 });
-    }
-
-    /** An issue is adopted only when it is provably ours: the loading admin, one exact match. Anything else is left alone. */
-    async function recoverIssue(id: string, item: LedgerItem): Promise<void> {
-      const spec = DATASET.find((i) => i.id === id);
-      const loadedByCurrentAdmin = hashAccount(ledger.seedId, d.accountId) === ledger.loadedByHash;
-      if (!spec || !loadedByCurrentAdmin) {
-        move(id, 'unresolved');
-        return;
-      }
-      const projectKey = spec.kind === 'bug' ? ledger.engineeringProjectKey : ledger.serviceProjectKey;
-      const matches = await d.port.findBySummary(projectKey, spec.summary, item.startedAtMs - RECOVERY_LOOKBACK_MS);
-      if (matches.length === 1) move(id, 'created', { key: matches[0] });
-      else move(id, 'unresolved');
-    }
-
-    /** Settles every item an interrupted run left in creating, saving after each. */
-    async function recover(): Promise<void> {
-      for (const [id, item] of Object.entries(ledger.items)) {
-        if (item.state !== 'creating') continue;
-        if (item.kind === 'organization') await recoverOrganization(id);
-        else if (item.kind === 'issue') await recoverIssue(id, item);
-        else continue;
-        await persist();
-      }
-    }
-
     async function organizations(): Promise<PhaseResult> {
       let count = 0;
       for (const name of ORGANIZATION_NAMES) {
@@ -307,8 +316,14 @@ export function createSeeder(d: SeederDeps): Seeder {
         if (overBudget()) return { complete: false, count };
         add(id, 'organization');
         await persist();
-        const org = await d.port.createOrganization(name, desk.id);
-        move(id, 'created', { orgId: org.id, createdByUs: true });
+        // Live JSM rejects a duplicate organization name, so an existing one is reused. It is not ours to delete.
+        const existingOrg = await d.port.findOrganizationByName(name);
+        if (existingOrg) {
+          move(id, 'created', { orgId: existingOrg.id, createdByUs: false });
+        } else {
+          const org = await d.port.createOrganization(name, serviceDeskId);
+          move(id, 'created', { orgId: org.id, createdByUs: true });
+        }
         await persist();
         count++;
       }
@@ -346,13 +361,13 @@ export function createSeeder(d: SeederDeps): Seeder {
       const pending = specs.filter((spec) => !ledger.items[spec.id]);
       if (pending.length === 0) return { complete: true, count: 0 };
       if (overBudget()) return { complete: false, count: 0 };
-      const requestTypeId = await d.port.findRequestType(desk.id);
+      const requestTypeId = await d.port.findRequestType(serviceDeskId);
       if (!requestTypeId) throw new BlockedError();
       return runLimited(pending, async (spec) => {
         add(spec.id, 'issue');
         await persist();
         const key = await d.port.createRequest({
-          serviceDeskId: desk.id,
+          serviceDeskId,
           requestTypeId,
           summary: spec.summary,
           description: spec.description,
@@ -471,7 +486,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       { name: 'shaping', run: shaping, log: false },
       { name: 'observe', run: observe, log: false },
     ];
-    await recover();
+    ledger = await recoverInterrupted(ledger, 'load');
     for (const phase of phases) {
       const phaseStartMs = d.clock();
       const result = await phase.run();
@@ -556,6 +571,8 @@ export function createSeeder(d: SeederDeps): Seeder {
       ledger = { ...ledger, status: 'removing', updatedAtMs: d.clock() };
       await persist();
     }
+    // An interrupted load may have left items in `creating` that did land. Prove and settle them before removing.
+    ledger = await recoverInterrupted(ledger, 'remove');
     /** Deletes one ledger issue only when it is re-proven as the user; otherwise leaves it and reports it. */
     async function removeIssue(id: string): Promise<boolean> {
       const key = ledger.items[id]?.key;
@@ -595,11 +612,26 @@ export function createSeeder(d: SeederDeps): Seeder {
         await d.port.deleteIssue(key);
       } catch (err) {
         if (!(err instanceof NotVisibleError)) throw err;
+        // The port reports 403 and 404 alike. If the issue can still be read it was not deleted (403).
+        if (await readEvidence(key)) {
+          skipItem(id);
+          await persist();
+          return false;
+        }
       }
       dropItem(id);
       await persist();
       return true;
     }
+    const organizationExists = async (orgId: string): Promise<boolean> => {
+      try {
+        await d.port.countOrganizationUsers(orgId);
+        return true;
+      } catch (err) {
+        if (err instanceof NotVisibleError) return false;
+        throw err;
+      }
+    };
     /** An organization goes only when the ledger says we created it and it still has no customers. */
     async function removeOrganization(id: string): Promise<boolean> {
       const item = ledger.items[id];
@@ -617,6 +649,12 @@ export function createSeeder(d: SeederDeps): Seeder {
         await d.port.deleteOrganization(item.orgId);
       } catch (err) {
         if (!(err instanceof NotVisibleError)) throw err;
+        // The port reports 403 and 404 alike. If the organization can still be read it was not deleted (403).
+        if (await organizationExists(item.orgId)) {
+          skipItem(id);
+          await persist();
+          return false;
+        }
       }
       dropItem(id);
       await persist();
@@ -653,6 +691,17 @@ export function createSeeder(d: SeederDeps): Seeder {
     }
     for (const key of await d.port.findBySeedLabel()) {
       if (!recorded.has(key)) notDeleted.add(key);
+    }
+    // An issue whose create could not be settled has no key; any issue that may be it is reported, never deleted.
+    if (isLoadingAdmin(ledger)) {
+      for (const [id, item] of Object.entries(ledger.items)) {
+        const spec = DATASET.find((i) => i.id === id);
+        if (item.kind !== 'issue' || item.state !== 'unresolved' || item.key || !spec) continue;
+        const projectKey = spec.kind === 'bug' ? ledger.engineeringProjectKey : ledger.serviceProjectKey;
+        for (const key of await d.port.findBySummary(projectKey, spec.summary, item.startedAtMs - RECOVERY_LOOKBACK_MS)) {
+          if (!recorded.has(key)) notDeleted.add(key);
+        }
+      }
     }
     const found = [...notDeleted].sort();
     await deleteLedger(d.store);

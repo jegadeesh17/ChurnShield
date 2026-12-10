@@ -4,7 +4,7 @@ import { TransientApiError } from '../../src/ports/jira-jsm';
 import { DATASET, ORGANIZATION_NAMES } from '../../src/services/seeder/dataset';
 import { loadLedger } from '../../src/services/seeder/ledger';
 import { createSeeder, orgItemId, type SeedProgress, type SeedTarget } from '../../src/services/seeder/seeder';
-import { SEED_LOADED, SEED_LOADED_WITH_UNRESOLVED } from '../../src/shared/messages';
+import { SEED_LOADED, SEED_LOADED_WITH_UNRESOLVED, SEED_OTHER_ADMIN } from '../../src/shared/messages';
 import { MemoryStore } from '../../src/storage/kv';
 
 const TARGET: SeedTarget = { serviceDeskId: '1', engineeringProjectKey: 'PLAT' };
@@ -149,18 +149,20 @@ describe('seeder recovery of interrupted loads', () => {
     expect(fake.seedProperties.has('ITS-50')).toBe(false);
   });
 
-  it('a different admin resuming a partial load does not adopt creating issues', async () => {
+  it('a different admin cannot resume a partial load: it is refused and nothing is written (AC-37)', async () => {
     const { fake, store, seeder, seederFor } = setup();
     failAfterCreate(fake, 'createRequest', 3);
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
+    const ledgerBefore = await loadLedger(store);
+    const writesBefore = fake.writeLog.length;
     fake.accountId = 'acct-2';
     const progress = await loadAll(seederFor('acct-2'));
-    const ledger = await loadLedger(store);
-    expect(ledger?.items.L3?.state).toBe('unresolved');
-    expect(ledger?.items.L3?.key).toBeUndefined();
-    expect(progress.message).toBe(SEED_LOADED_WITH_UNRESOLVED);
+    expect(progress.done).toBe(true);
+    expect(progress.message).toBe(SEED_OTHER_ADMIN);
+    expect(await loadLedger(store)).toEqual(ledgerBefore);
+    expect(ledgerBefore?.items.L3?.state).toBe('creating');
     expect(fake.callLog.filter((c) => c.startsWith('findBySummary'))).toEqual([]);
-    expect(fake.seedProperties.size).toBe(13);
+    expect(fake.writeLog).toHaveLength(writesBefore);
     expect(fake.writeLog.some((w) => w.method === 'deleteIssue')).toBe(false);
   });
 
