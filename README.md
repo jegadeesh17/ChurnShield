@@ -1,0 +1,49 @@
+# ChurnShield
+
+Requires Jira Service Management and Rovo.
+
+ChurnShield is an Atlassian Forge app for Jira and Jira Service Management (JSM) with a Rovo agent. It stops a low-priority engineering bug from hiding many affected customers: the Jira issue panel shows how many open customer requests are linked to a bug, how close their SLAs are to breach and how many customer organizations are affected, and it flags a priority mismatch when that impact contradicts the bug's Jira priority. The Rovo agent finds open requests that describe the same problem but are not linked, links only the ones you confirm, and drafts a customer-safe status update that you edit and send yourself.
+
+Built for Atlassian Codegeist 2026, category Apps for Business Teams, with the Best Agents (Rovo) bonus in view.
+
+## Features
+
+- **Customer impact panel** on every Jira work item: open linked requests, breached and near-breach SLAs, distinct customer organizations, the nearest SLA breach, and a **Priority mismatch** warning. The score is a pure function with fixed rules, with no AI and no randomness, so the same evidence always gives the same verdict.
+- **Find hidden matches**: the Rovo agent searches open service requests that are not linked to the bug and explains each match in one line.
+- **Confirmed linking**: nothing is linked until you name the request keys and confirm in Rovo's review card. Links are ordinary Jira links, made as you.
+- **Customer-safe draft**: the agent drafts an update from six whitelisted bug fields only (summary, status, status category, resolution, fix versions, last update). ChurnShield never posts or sends it, and never changes the bug's priority.
+- **Demo data page**: loads and removes a sample bug, 13 customer requests and 4 demo organizations in one click, so the whole story can be tried in about 10 minutes.
+- **Runs on Atlassian**: no external network calls, no outside AI service, no Forge LLMs. Every Atlassian call runs as the signed-in user, so Jira's permissions apply.
+
+## Install
+
+Install link: INSTALL_LINK_PENDING
+
+You need a Jira Cloud site with Jira Service Management and Rovo, where you are a site administrator. Step-by-step instructions with the values to expect are in [docs/TESTING.md](docs/TESTING.md).
+
+## Run the tests
+
+Fast check (lint, type check, every test except the slow ones):
+
+```
+npm run lint && npm run typecheck && npm run test:fast
+```
+
+Full check (also the slow tests and Forge manifest validation, which needs the Forge CLI):
+
+```
+npm run lint && npm run typecheck && npm test && forge lint
+```
+
+No test calls a real Atlassian site or needs credentials.
+
+## Documentation
+
+- [docs/TESTING.md](docs/TESTING.md): how to install and test the app in about 10 minutes
+- [docs/SPEC.md](docs/SPEC.md): what the app does, with numbered acceptance criteria
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it is built
+- [docs/DECISIONS.md](docs/DECISIONS.md): the design decisions and their reasons
+
+## How this was built
+
+ChurnShield was built with an AI coding assistant (Kiro) working under the direction of the project owner, who set the product goals and approved the design. The assistant helped turn them into a specification, an architecture and decision records, then wrote the code and tests against them. Every acceptance criterion that code can check has an automated test. Behaviour that only exists inside Jira, Rovo or JSM (the panel, Rovo's confirmation card, SLA data, demo data load and removal) was checked by hand on a real development site, and the results are recorded in the "Spike results" table in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The AI in the running app is Rovo only.
