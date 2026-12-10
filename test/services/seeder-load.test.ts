@@ -110,12 +110,12 @@ describe('seeder loadStep', () => {
     const original = fake.createRequest.bind(fake);
     fake.createRequest = async (input) => {
       const ledger = await loadLedger(store);
-      const entry = Object.entries(ledger?.items ?? {}).find(([, v]) => v.state === 'creating');
-      seen.push(entry?.[0] ?? 'none');
+      const spec = DATASET.find((i) => i.summary === input.summary);
+      seen.push(spec && ledger?.items[spec.id]?.state === 'creating' ? spec.id : 'none');
       return original(input);
     };
     await loadAll(seeder);
-    expect(seen).toEqual(DATASET.filter((i) => i.kind === 'request').map((i) => i.id));
+    expect([...seen].sort()).toEqual(DATASET.filter((i) => i.kind === 'request').map((i) => i.id).sort());
   });
 
   it('keeps finished items in the ledger and releases the lock when a create fails midway', async () => {

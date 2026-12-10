@@ -18,7 +18,8 @@ import {
   SEED_REMOVED_WITH_SKIPPED,
   SEED_REMOVING,
 } from '../../shared/messages';
-import { STEP_BUDGET_MS } from '../../config';
+import { SEED_CONCURRENCY, STEP_BUDGET_MS } from '../../config';
+import { mapWithConcurrency } from '../../shared/concurrency';
 import { logEvent } from '../../shared/log';
 import { createImpactService } from '../impact-service';
 import type { KeyValueStore } from '../../storage/kv';
@@ -202,8 +203,41 @@ export function createSeeder(d: SeederDeps): Seeder {
   ): Promise<SeedProgress> {
     let ledger: SeedLedger = existing ?? newLedger(desk, engineeringProjectKey);
     if (!existing) await saveLedger(d.store, ledger);
-    const persist = (): Promise<void> => saveLedger(d.store, ledger);
+    /**
+     * Ledger changes are synchronous replacements of `ledger`, so concurrent workers never overwrite each other's
+     * items in memory. Saves are queued and each one writes the newest `ledger`, so a slow older write can never
+     * land after a newer one. A resolved persist() means the ledger as of the call is stored.
+     */
+    let saving: Promise<void> = Promise.resolve();
+    const persist = (): Promise<void> => {
+      const write = saving.then(() => saveLedger(d.store, ledger));
+      saving = write.catch(() => undefined);
+      return write;
+    };
     const overBudget = (): boolean => d.clock() - startMs >= STEP_BUDGET_MS;
+    /**
+     * Runs `work` on items with a few calls in flight. No new item starts once the budget is spent or one item has
+     * failed; started items always finish, and the first failure is rethrown only after every one has settled, so
+     * the lock is never released while a worker is still writing.
+     */
+    async function runLimited<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<{ complete: boolean; count: number }> {
+      const run = { count: 0, skipped: false, failure: undefined as { error: unknown } | undefined };
+      await mapWithConcurrency(items, SEED_CONCURRENCY, async (item) => {
+        if (run.failure) return;
+        if (overBudget()) {
+          run.skipped = true;
+          return;
+        }
+        try {
+          await work(item);
+          run.count++;
+        } catch (error) {
+          run.failure ??= { error };
+        }
+      });
+      if (run.failure) throw run.failure.error;
+      return { complete: !run.skipped, count: run.count };
+    }
     const add = (id: string, kind: LedgerItemKind): void => {
       const item: LedgerItem = { kind, state: 'creating', startedAtMs: d.clock() };
       ledger = { ...ledger, items: { ...ledger.items, [id]: item }, updatedAtMs: d.clock() };
@@ -307,17 +341,14 @@ export function createSeeder(d: SeederDeps): Seeder {
     }
 
     async function requests(): Promise<PhaseResult> {
-      let count = 0;
-      let requestTypeId: string | null | undefined;
-      for (const spec of DATASET) {
-        if (spec.kind !== 'request') continue;
-        if (ledger.items[spec.id]) {
-          assertSettled(spec.id);
-          continue;
-        }
-        if (overBudget()) return { complete: false, count };
-        requestTypeId ??= await d.port.findRequestType(desk.id);
-        if (!requestTypeId) throw new BlockedError();
+      const specs = DATASET.filter((spec) => spec.kind === 'request');
+      for (const spec of specs) if (ledger.items[spec.id]) assertSettled(spec.id);
+      const pending = specs.filter((spec) => !ledger.items[spec.id]);
+      if (pending.length === 0) return { complete: true, count: 0 };
+      if (overBudget()) return { complete: false, count: 0 };
+      const requestTypeId = await d.port.findRequestType(desk.id);
+      if (!requestTypeId) throw new BlockedError();
+      return runLimited(pending, async (spec) => {
         add(spec.id, 'issue');
         await persist();
         const key = await d.port.createRequest({
@@ -328,16 +359,12 @@ export function createSeeder(d: SeederDeps): Seeder {
         });
         move(spec.id, 'created', { key });
         await persist();
-        count++;
-      }
-      return { complete: true, count };
+      });
     }
 
     async function markers(): Promise<PhaseResult> {
-      let count = 0;
-      for (const spec of DATASET) {
-        if (ledger.items[spec.id]?.state !== 'created') continue;
-        if (overBudget()) return { complete: false, count };
+      const pending = DATASET.filter((spec) => ledger.items[spec.id]?.state === 'created');
+      return runLimited(pending, async (spec) => {
         const organizationId = spec.organization ? ledger.items[orgItemId(spec.organization)]?.orgId : undefined;
         if (spec.organization && !organizationId) throw new Error('Ledger organization has no id');
         await d.port.setSeedMarkers(keyOf(spec.id), {
@@ -347,22 +374,21 @@ export function createSeeder(d: SeederDeps): Seeder {
         });
         move(spec.id, 'marked');
         await persist();
-        count++;
-      }
-      return { complete: true, count };
+      });
     }
 
     async function links(): Promise<PhaseResult> {
-      let count = 0;
-      let bugLinks: Set<string> | undefined;
       if (isUnresolved(BUG_ITEM_ID)) return { complete: true, count: 0 };
       const bugKey = keyOf(BUG_ITEM_ID);
-      for (const spec of DATASET) {
+      const pending = DATASET.filter(
+        (spec) => spec.linked && ledger.items[linkItemId(spec.id)]?.state !== 'done' && !isUnresolved(spec.id),
+      );
+      if (pending.length === 0) return { complete: true, count: 0 };
+      if (overBudget()) return { complete: false, count: 0 };
+      const bugLinks = new Set((await d.port.getBug(bugKey)).linkedIssueKeys);
+      return runLimited(pending, async (spec) => {
         const id = linkItemId(spec.id);
-        if (!spec.linked || ledger.items[id]?.state === 'done' || isUnresolved(spec.id)) continue;
-        if (overBudget()) return { complete: false, count };
         const requestKey = keyOf(spec.id);
-        bugLinks ??= new Set((await d.port.getBug(bugKey)).linkedIssueKeys);
         if (!ledger.items[id]) {
           add(id, 'link');
           await persist();
@@ -375,9 +401,7 @@ export function createSeeder(d: SeederDeps): Seeder {
         move(id, 'marked');
         move(id, 'done');
         await persist();
-        count++;
-      }
-      return { complete: true, count };
+      });
     }
 
     /** Best effort: nudges two SLA clocks. A failure is recorded as unresolved and never fails the load. */

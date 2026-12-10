@@ -9,4 +9,5 @@ export const MAX_SERVICE_PROJECTS = 25;
 export const MAX_LINK_KEYS = 10;
 export const EXCERPT_CHARS = 300;
 export const STEP_BUDGET_MS = 12_000;
+export const SEED_CONCURRENCY = 3;
 export const REQUEST_TIMEOUT_MS = 10_000;
