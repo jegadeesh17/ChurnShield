@@ -43,6 +43,7 @@ No test calls a real Atlassian site or needs credentials.
 - [docs/SPEC.md](docs/SPEC.md): what the app does, with numbered acceptance criteria
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it is built
 - [docs/DECISIONS.md](docs/DECISIONS.md): the design decisions and their reasons
+- [CHANGELOG.md](CHANGELOG.md): notable changes
 
 ## How this was built
 

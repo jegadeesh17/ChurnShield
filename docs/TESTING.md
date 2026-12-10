@@ -32,6 +32,8 @@ When it finishes, the page lists what it created: the **Bug** key, the **Linked 
 
 Selecting **Load demo data** a second time creates nothing and says "Demo data is already present."
 
+Once demo data is recorded, the page shows which projects it uses ("Uses <service project> (<KEY>) and <engineering project> (<KEY>).") and hides the project pickers. If a load stops part way (for example, the tab was closed), the page says "Demo data is partly loaded." The administrator who started it sees "Load again to finish it, or remove it." Any other administrator sees that only that administrator can finish it, and that **Remove demo data** works for any Jira administrator.
+
 ### Where the observed SLA counts appear
 
 The last line of the demo data page, "Observed SLA states", counts how many of the six linked requests are breached, near breach, on track, paused or without an SLA. These counts are read from your site's own SLA goals when the data loads, so they differ between sites and times of day. Our development site showed 0 breached, 0 near breach, 6 on track, 0 paused and 0 no SLA. Your counts may differ. The impact level and the mismatch below do not depend on them.
@@ -125,6 +127,7 @@ Tick each line while you follow the steps above. "Expected" is the result we rec
 | [ ] | The agent opens by hand from Rovo chat | Yes, by choosing ChurnShield | AC-54 |
 | [ ] | The video script runs under 5 minutes and opens with the agent finding hidden requests | See docs/DEMO_VIDEO_SCRIPT.md | AC-55 |
 | [ ] | The submission contains a "Why this is new" statement of at most 150 words | See docs/SUBMISSION.md | AC-56 |
+| [ ] | A load that stopped part way, opened again by the same administrator | "Demo data is partly loaded.", the projects it uses, and "Load again to finish it, or remove it."; loading again finishes it | AC-37 |
 | [ ] | "Remove demo data" | Page says "No demo data is loaded." | AC-36 |
 
 ## Status of this guide
