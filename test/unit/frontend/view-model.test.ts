@@ -4,6 +4,7 @@ import type { PanelResult } from '../../../src/services/impact-service';
 import {
   findMatchesPrompt,
   formatDuration,
+  formatEvaluatedAt,
   toFindMatchesViewModel,
   toPanelViewModel,
   VIEWER_NOTICE,
@@ -109,8 +110,8 @@ describe('panel view model', () => {
     );
     expect(v.organizationCountText).toBe('2');
     expect(v.organizations).toEqual([
-      { name: 'Acme', countText: '2' },
-      { name: 'Beta', countText: '1' },
+      { name: 'Acme', countText: '2', requestsText: '2 requests' },
+      { name: 'Beta', countText: '1', requestsText: '1 request' },
     ]);
     expect(v.noOrganizationText).toBe('No organization: 1');
     expect(v.rows.find((r) => r.key === 'SUP-4')?.organizationsText).toBe('No organization');
@@ -221,13 +222,24 @@ describe('toFindMatchesViewModel (AC-43)', () => {
     });
   });
 
-  it('replaces the button with the manual instructions when Rovo is unavailable', () => {
-    expect(toFindMatchesViewModel('ENG-42', 'unavailable')).toEqual({
+  it('shows no button, only a checking text, until Rovo answers', () => {
+    expect(toFindMatchesViewModel('ENG-42', 'checking')).toEqual({
       showButton: false,
-      helperText: helper,
-      manualInstruction: 'Open Rovo chat, choose ChurnShield, and paste:',
-      manualPrompt: prompt,
+      helperText: 'Checking whether Rovo is available.',
+      manualInstruction: null,
+      manualPrompt: null,
     });
+  });
+
+  it('says Rovo is not available, with no button and no instruction to open Rovo chat, when Rovo is unavailable', () => {
+    const vm = toFindMatchesViewModel('ENG-42', 'unavailable');
+    expect(vm).toEqual({
+      showButton: false,
+      helperText: 'Rovo is not available for you on this site. Find hidden matches needs Rovo.',
+      manualInstruction: null,
+      manualPrompt: null,
+    });
+    expect(vm.helperText).not.toContain('Open Rovo chat');
   });
 
   it('keeps the button and adds the manual instructions when rovo.open rejects', () => {
@@ -241,12 +253,44 @@ describe('toFindMatchesViewModel (AC-43)', () => {
 
   it('leaves the impact figures present in every Rovo state', () => {
     const result = ok([req('SUP-1'), req('SUP-2')]);
-    const states: RovoState[] = ['available', 'unavailable', 'rejected'];
+    const states: RovoState[] = ['checking', 'available', 'unavailable', 'rejected'];
     for (const s of states) {
       toFindMatchesViewModel('ENG-1', s);
       const v = okView(result);
       expect(v.kind).toBe('ok');
       expect(v.openCountText).toBe('2');
     }
+  });
+});
+
+describe('panel texts', () => {
+  it('shows the evaluation time as a readable UTC time, not an ISO string', () => {
+    expect(okView(ok([req('SUP-1')])).evaluatedAtText).toBe('Evaluated at 15 Dec 2026, 10:00\u00a0UTC');
+  });
+
+  it('formats the evaluation time in UTC whatever the machine time zone', () => {
+    expect(formatEvaluatedAt('2026-01-05T23:07:09.000Z')).toBe('Evaluated at 5 Jan 2026, 23:07\u00a0UTC');
+  });
+
+  it('does not show a raw or invalid time string', () => {
+    expect(formatEvaluatedAt('not a time')).toBe('Evaluation time unavailable');
+  });
+
+  it('says "Not applicable" instead of leaving the remaining-time cell empty', () => {
+    const v = okView(ok([req('SUP-1'), req('SUP-2', { sla: { kind: 'running', breachAtMs: NOW + 45 * 60_000 } })]));
+    expect(v.rows.find((r) => r.key === 'SUP-1')?.remainingText).toBe('Not applicable');
+    expect(v.rows.find((r) => r.key === 'SUP-2')?.remainingText).toBe('45 m');
+  });
+
+  it('reads "No running SLA" on its own, and labels a real nearest breach', () => {
+    expect(okView(ok([req('SUP-1')])).nearestBreachLine).toBe('No running SLA');
+    const v = okView(ok([req('L1', { sla: { kind: 'running', breachAtMs: NOW + 90 * 60_000 } })]));
+    expect(v.nearestBreachLine).toBe('Nearest SLA breach: L1 in 1 h 30 m');
+  });
+
+  it('uses the singular "request" for one request in an organization', () => {
+    const a = { id: 'a', name: 'Acme' };
+    const v = okView(ok([req('SUP-1', { organizations: [a] })]));
+    expect(v.organizations[0]?.requestsText).toBe('1 request');
   });
 });

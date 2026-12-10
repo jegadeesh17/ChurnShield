@@ -106,7 +106,7 @@ If you link only some of the four, the open count and organization count rise by
 - **Figures are per viewer.** The panel counts only the customer requests the current user can view. An engineer without access to the JSM project sees "No linked customer requests". The panel says so on every view.
 - **SLA states depend on your project's SLA goals** and on working hours. The seeder cannot create a breached SLA or a request without an SLA.
 - **Drafts depend on the model.** In five test drafts nothing from internal comments or assignees appeared, but five runs cannot rule out a rare slip. Always read the draft before you use it.
-- **Sites without Jira Service Management** show "Requires Jira Service Management" in the panel and on the demo data page, with no error. **Sites without Rovo** still show all panel figures; the "Find hidden matches" control then explains that Rovo is required.
+- **Sites without Jira Service Management** show "Requires Jira Service Management" in the panel and on the demo data page, with no error. **Sites without Rovo** still show all panel figures; in place of the "Find hidden matches" button the panel then says "Rovo is not available for you on this site. Find hidden matches needs Rovo."
 
 ## Manual checklist
 

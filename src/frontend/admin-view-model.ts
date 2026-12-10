@@ -1,4 +1,5 @@
-import type { SeedStatusView } from '../services/seeder/seeder';
+import type { AdminResult } from '../resolvers/admin';
+import type { SeedProgress, SeedStatusView } from '../services/seeder/seeder';
 import { SEED_ALREADY_PRESENT, SEED_REMOVING } from '../shared/messages';
 
 export interface PickerOption {
@@ -17,8 +18,15 @@ export interface AdminViewInput {
 
 export interface AdminViewModel {
   stateText: string | null;
+  /** "Uses <service project> (<KEY>) and <engineering project> (<KEY>)." once a load is recorded. */
+  targetText: string | null;
   blockedText: string | null;
+  /** What to do next, or why Load is disabled; shown as text beside the buttons. */
   selectionHint: string | null;
+  /** The pickers are shown only while no load is recorded; a recorded load ignores any pick. */
+  showPickers: boolean;
+  /** Whether a load step sends the picks. A recorded load supplies its own projects, so it sends neither. */
+  sendPicks: boolean;
   serviceOptions: PickerOption[];
   engineeringOptions: PickerOption[];
   selectedService: PickerOption | null;
@@ -32,9 +40,15 @@ export interface AdminViewModel {
 
 export const SELECTION_HINT = 'Choose a service project and an engineering project.';
 
+export const PARTIAL_HINT_STARTER = 'Load again to finish it, or remove it.';
+export const PARTIAL_HINT_OTHER_ADMIN =
+  'Only the administrator who started this load can finish it. Remove demo data works for any Jira administrator.';
+export const CHOOSE_PROJECTS_TEXT = 'Choose a service project and an engineering project, then load again.';
+export const STATUS_FAILED_TEXT = 'Reading demo data status failed. Something went wrong. Try again.';
+
 const STATE_TEXT: Record<SeedStatusView['state'], string> = {
   none: 'No demo data is loaded.',
-  partial: 'Demo data is partly loaded. Load again to finish it, or remove it.',
+  partial: 'Demo data is partly loaded.',
   loaded: SEED_ALREADY_PRESENT,
   removing: SEED_REMOVING,
 };
@@ -68,13 +82,60 @@ function createdLinesFrom(status: SeedStatusView): string[] {
   return lines;
 }
 
+export type NoticeAppearance = 'success' | 'warning' | 'error' | 'information';
+
+export interface StepNotice {
+  appearance: NoticeAppearance;
+  /** States the outcome in words, so colour is never the only cue. */
+  title: string;
+  text: string;
+}
+
+export const NOTICE_TITLES = {
+  success: 'Completed',
+  warning: 'Completed with items to review',
+  refused: 'Not completed',
+  error: 'Something went wrong',
+  working: 'Still working',
+} as const;
+
+export const STILL_WORKING_TEXT = 'Still working. Click the button again to continue.';
+
+/**
+ * The notice for a finished step. The appearance follows the step's `outcome` and the resolver's error envelope,
+ * never the message text. A refusal is titled neutrally: a load blocked part-way can already have created items.
+ */
+export function toStepNotice(result: AdminResult<SeedProgress>): StepNotice {
+  if (!result.ok) {
+    const text = result.code === 'invalid-input' ? CHOOSE_PROJECTS_TEXT : result.message;
+    return { appearance: 'error', title: NOTICE_TITLES.error, text };
+  }
+  const { outcome, phase, message } = result.data;
+  switch (outcome) {
+    case 'success':
+      return { appearance: 'success', title: NOTICE_TITLES.success, text: message };
+    case 'warning':
+      return { appearance: 'warning', title: NOTICE_TITLES.warning, text: message };
+    case 'refused':
+      // This page has no issue keys; the seeder's fixed invalid-input text would point at the wrong thing.
+      return {
+        appearance: 'error',
+        title: NOTICE_TITLES.refused,
+        text: phase === 'invalid' ? CHOOSE_PROJECTS_TEXT : message,
+      };
+  }
+}
+
 export function toAdminViewModel(input: AdminViewInput): AdminViewModel {
   const { status, busy } = input;
   if (status === null) {
     return {
       stateText: null,
+      targetText: null,
       blockedText: null,
       selectionHint: null,
+      showPickers: false,
+      sendPicks: false,
       serviceOptions: [],
       engineeringOptions: [],
       selectedService: null,
@@ -93,20 +154,35 @@ export function toAdminViewModel(input: AdminViewInput): AdminViewModel {
   const selectedEngineering = engineeringOptions.find((o) => o.value === input.engineeringProjectKey) ?? null;
   const hasSelection = selectedService !== null && selectedEngineering !== null;
 
+  const { target } = status;
   const blocked = status.blockedReason !== undefined;
   const removing = status.state === 'removing';
-  const canLoad = !blocked && !removing;
+  // Only the administrator who started a partial load can finish it; the server refuses anyone else.
+  const otherAdminPartial = status.state === 'partial' && target !== undefined && status.startedByYou === false;
+  const canLoad = !blocked && !removing && !otherAdminPartial;
+  // A recorded load supplies its own projects, so no pick is required.
+  const needsSelection = target === undefined;
+
+  let selectionHint: string | null = null;
+  if (otherAdminPartial) selectionHint = PARTIAL_HINT_OTHER_ADMIN;
+  else if (status.state === 'partial' && target !== undefined && canLoad) selectionHint = PARTIAL_HINT_STARTER;
+  else if (canLoad && needsSelection && !hasSelection) selectionHint = SELECTION_HINT;
 
   return {
     stateText: STATE_TEXT[status.state],
+    targetText: target
+      ? `Uses ${target.serviceProjectName} (${target.serviceProjectKey}) and ${target.engineeringProjectName} (${target.engineeringProjectKey}).`
+      : null,
     blockedText: status.blockedReason ?? null,
-    selectionHint: canLoad && !hasSelection ? SELECTION_HINT : null,
+    selectionHint,
+    showPickers: target === undefined,
+    sendPicks: target === undefined,
     serviceOptions,
     engineeringOptions,
     selectedService,
     selectedEngineering,
     pickersEnabled: !busy,
-    loadEnabled: !busy && canLoad && hasSelection,
+    loadEnabled: !busy && canLoad && (!needsSelection || hasSelection),
     removeEnabled: !busy && status.state !== 'none',
     createdLines: createdLinesFrom(status),
     foundNotDeletedText:

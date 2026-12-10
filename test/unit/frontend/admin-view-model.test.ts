@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { SeedStatusView } from '../../../src/services/seeder/seeder';
 import { REQUIRES_JSM, NO_SERVICE_PROJECT } from '../../../src/shared/messages';
-import { defaultSelection, formatObservedSla, toAdminViewModel } from '../../../src/frontend/admin-view-model';
+import type { AdminResult } from '../../../src/resolvers/admin';
+import type { SeedProgress } from '../../../src/services/seeder/seeder';
+import { defaultSelection, formatObservedSla, toAdminViewModel, toStepNotice } from '../../../src/frontend/admin-view-model';
 
 const DESK_A = { id: '10', projectKey: 'ITS', projectName: 'IT Support' };
 const DESK_B = { id: '11', projectKey: 'HR', projectName: 'HR Help' };
@@ -16,6 +18,13 @@ const status = (extra: Partial<SeedStatusView> = {}): SeedStatusView => ({
   created: { linked: [], unlinked: [], organizations: [] },
   ...extra,
 });
+
+const TARGET = {
+  serviceProjectKey: 'ITS',
+  serviceProjectName: 'IT Support',
+  engineeringProjectKey: 'PLAT',
+  engineeringProjectName: 'Platform',
+};
 
 const chosen = { serviceDeskId: '10', engineeringProjectKey: 'PLAT' };
 
@@ -89,15 +98,70 @@ describe('toAdminViewModel', () => {
     expect(vm.loadEnabled).toBe(false);
   });
 
-  it('partial: Load resumes and Remove is enabled', () => {
+  it('partial, started by you: shows the projects in use, hides the pickers, Load needs no picks, Remove is enabled', () => {
     const vm = toAdminViewModel({
-      status: status({ state: 'partial', created: { bug: 'PLAT-1', linked: ['ITS-1'], unlinked: [], organizations: [] } }),
+      status: status({ state: 'partial', target: TARGET, startedByYou: true, created: { bug: 'PLAT-1', linked: ['ITS-1'], unlinked: [], organizations: [] } }),
+      busy: false,
+      serviceDeskId: null,
+      engineeringProjectKey: null,
+    });
+    expect(vm.stateText).toBe('Demo data is partly loaded.');
+    expect(vm.targetText).toBe('Uses IT Support (ITS) and Platform (PLAT).');
+    expect(vm.showPickers).toBe(false);
+    expect(vm.sendPicks).toBe(false);
+    expect(vm.selectionHint).toBe('Load again to finish it, or remove it.');
+    expect(vm.loadEnabled).toBe(true);
+    expect(vm.removeEnabled).toBe(true);
+  });
+
+  it('partial, started by another admin: Load is disabled with the reason as text, Remove is enabled (AC-36)', () => {
+    const vm = toAdminViewModel({
+      status: status({ state: 'partial', target: TARGET, startedByYou: false }),
       busy: false,
       ...chosen,
     });
-    expect(vm.loadEnabled).toBe(true);
+    expect(vm.targetText).toBe('Uses IT Support (ITS) and Platform (PLAT).');
+    expect(vm.showPickers).toBe(false);
+    expect(vm.loadEnabled).toBe(false);
     expect(vm.removeEnabled).toBe(true);
-    expect(vm.stateText).toBe('Demo data is partly loaded. Load again to finish it, or remove it.');
+    expect(vm.selectionHint).toContain('Only the administrator who started this load can finish it.');
+    expect(vm.selectionHint).toContain('Remove demo data works for any Jira administrator.');
+    expect(vm.selectionHint).not.toContain('Load again');
+  });
+
+  it('partial: a busy page disables Load and Remove even for the admin who started it', () => {
+    const vm = toAdminViewModel({
+      status: status({ state: 'partial', target: TARGET, startedByYou: true }),
+      busy: true,
+      serviceDeskId: null,
+      engineeringProjectKey: null,
+    });
+    expect(vm.loadEnabled).toBe(false);
+    expect(vm.removeEnabled).toBe(false);
+  });
+
+  it('loaded and removing: show the projects in use and need no picks', () => {
+    for (const state of ['loaded', 'removing'] as const) {
+      const vm = toAdminViewModel({
+        status: status({ state, target: TARGET, startedByYou: false }),
+        busy: false,
+        serviceDeskId: null,
+        engineeringProjectKey: null,
+      });
+      expect(vm.targetText).toBe('Uses IT Support (ITS) and Platform (PLAT).');
+      expect(vm.showPickers).toBe(false);
+      expect(vm.sendPicks).toBe(false);
+      expect(vm.selectionHint).toBeNull();
+      expect(vm.removeEnabled).toBe(true);
+      expect(vm.loadEnabled).toBe(state === 'loaded');
+    }
+  });
+
+  it('none: shows the pickers, sends the picks and has no target line', () => {
+    const vm = toAdminViewModel({ status: status(), busy: false, ...chosen });
+    expect(vm.showPickers).toBe(true);
+    expect(vm.sendPicks).toBe(true);
+    expect(vm.targetText).toBeNull();
   });
 
   it('AC-35: loaded keeps Load clickable so a second click reports the data is already present', () => {
@@ -193,5 +257,71 @@ describe('formatObservedSla', () => {
     expect(formatObservedSla({ breached: 0, nearBreach: 0, onTrack: 0, paused: 0, noSla: 0 })).toBe(
       'Observed SLA states: 0 breached, 0 near breach, 0 on track, 0 paused, 0 no SLA',
     );
+  });
+});
+
+describe('toStepNotice', () => {
+  const step = (outcome: SeedProgress['outcome'], message: string, phase = 'done'): AdminResult<SeedProgress> => ({
+    ok: true,
+    data: { done: true, phase, message, outcome, status: status() },
+  });
+
+  it('success outcome is a success notice titled "Completed"', () => {
+    expect(toStepNotice(step('success', 'Demo data loaded.'))).toEqual({
+      appearance: 'success',
+      title: 'Completed',
+      text: 'Demo data loaded.',
+    });
+  });
+
+  it('warning outcome is a warning notice that says in words there are items to review', () => {
+    expect(toStepNotice(step('warning', 'Demo data loaded, but some items could not be verified.'))).toEqual({
+      appearance: 'warning',
+      title: 'Completed with items to review',
+      text: 'Demo data loaded, but some items could not be verified.',
+    });
+  });
+
+  it('refused outcome is an error notice with a neutral title that does not claim nothing changed', () => {
+    const notice = toStepNotice(step('refused', 'Another demo data operation is running. Try again in a minute.', 'busy'));
+    expect(notice).toEqual({
+      appearance: 'error',
+      title: 'Not completed',
+      text: 'Another demo data operation is running. Try again in a minute.',
+    });
+    expect(notice.title).not.toMatch(/nothing was changed/i);
+  });
+
+  it('the appearance comes from the outcome, never from the message text', () => {
+    // The same wording under each outcome gives a different appearance.
+    const text = 'Demo data loaded.';
+    expect(toStepNotice(step('success', text)).appearance).toBe('success');
+    expect(toStepNotice(step('warning', text)).appearance).toBe('warning');
+    expect(toStepNotice(step('refused', text)).appearance).toBe('error');
+  });
+
+  it('an invalid project choice says to choose both projects, not to check issue keys', () => {
+    const notice = toStepNotice(step('refused', 'The request was not valid. Check the issue keys and try again.', 'invalid'));
+    expect(notice.appearance).toBe('error');
+    expect(notice.text).toBe('Choose a service project and an engineering project, then load again.');
+    expect(notice.text).not.toContain('issue keys');
+  });
+
+  it('the resolver error envelope is an error notice with its own message', () => {
+    expect(toStepNotice({ ok: false, code: 'not-admin', message: 'Only Jira administrators can manage demo data.' })).toEqual({
+      appearance: 'error',
+      title: 'Something went wrong',
+      text: 'Only Jira administrators can manage demo data.',
+    });
+  });
+
+  it('an invalid-input error envelope also avoids the issue-key wording', () => {
+    const notice = toStepNotice({
+      ok: false,
+      code: 'invalid-input',
+      message: 'Loading demo data failed. The request was not valid. Check the issue keys and try again.',
+    });
+    expect(notice.appearance).toBe('error');
+    expect(notice.text).not.toContain('issue keys');
   });
 });

@@ -1,17 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import ForgeReconciler, { Button, Heading, Inline, Label, SectionMessage, Select, Spinner, Stack, Text } from '@forge/react';
+import ForgeReconciler, { Button, Inline, Label, SectionMessage, Select, Spinner, Stack, Text } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import type { AdminResult } from '../resolvers/admin';
 import type { SeedProgress, SeedStatusView } from '../services/seeder/seeder';
-import { defaultSelection, toAdminViewModel } from './admin-view-model';
+import {
+  NOTICE_TITLES,
+  STATUS_FAILED_TEXT,
+  STILL_WORKING_TEXT,
+  defaultSelection,
+  toAdminViewModel,
+  toStepNotice,
+  type StepNotice,
+} from './admin-view-model';
 
 /** Upper bound on steps per click; a full load takes about ten. */
 const MAX_STEPS = 60;
-
-interface Notice {
-  appearance: 'information' | 'error' | 'success';
-  text: string;
-}
 
 const App = () => {
   const [status, setStatus] = useState<SeedStatusView | null>(null);
@@ -19,10 +22,11 @@ const App = () => {
   const [serviceDeskId, setServiceDeskId] = useState<string | null>(null);
   const [engineeringProjectKey, setEngineeringProjectKey] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notice, setNotice] = useState<StepNotice | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
 
-  const readStatus = useCallback(async () => {
-    setBusy(true);
+  /** Reads the status; a failure is shown with a retry control and never replaces a step notice. */
+  const fetchStatus = useCallback(async () => {
     try {
       const result = (await invoke('getSeedStatus')) as AdminResult<SeedStatusView>;
       if (result.ok) {
@@ -30,16 +34,23 @@ const App = () => {
         const pre = defaultSelection(result.data);
         setServiceDeskId((current) => current ?? pre.serviceDeskId);
         setEngineeringProjectKey((current) => current ?? pre.engineeringProjectKey);
-        setNotice(null);
+        setStatusError(null);
       } else {
-        setNotice({ appearance: 'error', text: result.message });
+        setStatusError(result.message);
       }
     } catch {
-      setNotice({ appearance: 'error', text: 'Reading demo data status failed. Something went wrong. Try again.' });
+      setStatusError(STATUS_FAILED_TEXT);
+    }
+  }, []);
+
+  const readStatus = useCallback(async () => {
+    setBusy(true);
+    try {
+      await fetchStatus();
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [fetchStatus]);
 
   useEffect(() => {
     void readStatus();
@@ -47,44 +58,57 @@ const App = () => {
 
   /** Calls one step function until it reports done. A failed step stops the loop; the next click resumes. */
   const runLoop = useCallback(
-    async (fn: 'seedStep' | 'removeStep', failureText: string) => {
+    async (fn: 'seedStep' | 'removeStep', failureText: string, sendPicks: boolean) => {
       setBusy(true);
       setNotice(null);
+      let failed = false;
       try {
         for (let i = 0; i < MAX_STEPS; i += 1) {
-          const payload = fn === 'seedStep' ? { serviceDeskId, engineeringProjectKey } : {};
+          // A recorded load supplies its own projects, so a step for it carries no picks.
+          const payload = fn === 'seedStep' && sendPicks ? { serviceDeskId, engineeringProjectKey } : {};
           const result = (await invoke(fn, payload)) as AdminResult<SeedProgress>;
           if (!result.ok) {
-            setNotice({ appearance: 'error', text: result.message });
+            failed = true;
+            setNotice(toStepNotice(result));
             return;
           }
           setStatus(result.data.status);
           setProgress(result.data.message);
           if (result.data.done) {
-            setNotice({ appearance: 'success', text: result.data.message });
+            setNotice(toStepNotice(result));
             return;
           }
         }
-        setNotice({ appearance: 'information', text: 'Still working. Click the button again to continue.' });
+        setNotice({ appearance: 'information', title: NOTICE_TITLES.working, text: STILL_WORKING_TEXT });
       } catch {
-        setNotice({ appearance: 'error', text: failureText });
+        failed = true;
+        setNotice({ appearance: 'error', title: NOTICE_TITLES.error, text: failureText });
       } finally {
+        // The page may be out of date after a failed step, so read the status again.
+        if (failed) await fetchStatus();
         setProgress(null);
         setBusy(false);
       }
     },
-    [serviceDeskId, engineeringProjectKey],
+    [serviceDeskId, engineeringProjectKey, fetchStatus],
   );
 
   const vm = toAdminViewModel({ status, busy, serviceDeskId, engineeringProjectKey });
 
   return (
     <Stack space="space.200">
-      <Heading size="large">ChurnShield demo data</Heading>
       <Text>Load a sample bug with linked and unlinked customer requests, then remove it when you are done.</Text>
       {notice ? (
-        <SectionMessage appearance={notice.appearance}>
+        <SectionMessage appearance={notice.appearance} title={notice.title}>
           <Text>{notice.text}</Text>
+        </SectionMessage>
+      ) : null}
+      {statusError ? (
+        <SectionMessage appearance="error" title={NOTICE_TITLES.error}>
+          <Text>{statusError}</Text>
+          <Button isDisabled={busy} onClick={() => void readStatus()}>
+            Try again
+          </Button>
         </SectionMessage>
       ) : null}
       {vm.blockedText ? (
@@ -96,40 +120,49 @@ const App = () => {
       {status !== null ? (
         <>
           {vm.stateText ? <Text>{vm.stateText}</Text> : null}
-          <Stack space="space.050">
-            <Label labelFor="service-project">Service project</Label>
-            <Select
-              inputId="service-project"
-              options={vm.serviceOptions}
-              value={vm.selectedService}
-              isDisabled={!vm.pickersEnabled || vm.serviceOptions.length === 0}
-              placeholder="Choose a service project"
-              onChange={(option: { value: string } | null) => setServiceDeskId(option ? option.value : null)}
-            />
-          </Stack>
-          <Stack space="space.050">
-            <Label labelFor="engineering-project">Engineering project</Label>
-            <Select
-              inputId="engineering-project"
-              options={vm.engineeringOptions}
-              value={vm.selectedEngineering}
-              isDisabled={!vm.pickersEnabled || vm.engineeringOptions.length === 0}
-              placeholder="Choose an engineering project"
-              onChange={(option: { value: string } | null) => setEngineeringProjectKey(option ? option.value : null)}
-            />
-          </Stack>
+          {vm.targetText ? <Text>{vm.targetText}</Text> : null}
+          {vm.showPickers ? (
+            <>
+              <Stack space="space.050">
+                <Label labelFor="service-project">Service project</Label>
+                <Select
+                  inputId="service-project"
+                  options={vm.serviceOptions}
+                  value={vm.selectedService}
+                  isDisabled={!vm.pickersEnabled || vm.serviceOptions.length === 0}
+                  placeholder="Choose a service project"
+                  onChange={(option: { value: string } | null) => setServiceDeskId(option ? option.value : null)}
+                />
+              </Stack>
+              <Stack space="space.050">
+                <Label labelFor="engineering-project">Engineering project</Label>
+                <Select
+                  inputId="engineering-project"
+                  options={vm.engineeringOptions}
+                  value={vm.selectedEngineering}
+                  isDisabled={!vm.pickersEnabled || vm.engineeringOptions.length === 0}
+                  placeholder="Choose an engineering project"
+                  onChange={(option: { value: string } | null) => setEngineeringProjectKey(option ? option.value : null)}
+                />
+              </Stack>
+            </>
+          ) : null}
           {vm.selectionHint ? <Text>{vm.selectionHint}</Text> : null}
           <Inline space="space.100" alignBlock="center">
             <Button
               appearance="primary"
               isDisabled={!vm.loadEnabled}
-              onClick={() => void runLoop('seedStep', 'Loading demo data failed. Something went wrong. Try again.')}
+              onClick={() =>
+                void runLoop('seedStep', 'Loading demo data failed. Something went wrong. Try again.', vm.sendPicks)
+              }
             >
               Load demo data
             </Button>
             <Button
               isDisabled={!vm.removeEnabled}
-              onClick={() => void runLoop('removeStep', 'Removing demo data failed. Something went wrong. Try again.')}
+              onClick={() =>
+                void runLoop('removeStep', 'Removing demo data failed. Something went wrong. Try again.', false)
+              }
             >
               Remove demo data
             </Button>

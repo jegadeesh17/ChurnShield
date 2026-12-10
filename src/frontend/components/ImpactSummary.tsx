@@ -35,10 +35,10 @@ export const ImpactSummary = ({ vm }: { vm: OkViewModel }) => (
     <Text>{`Near breach: ${vm.nearBreachText}`}</Text>
     <Text>{`Resolved linked requests: ${vm.resolvedCountText}`}</Text>
     <Text>{`Jira priority: ${vm.priorityText}`}</Text>
-    <Text>{`Nearest SLA breach: ${vm.nearestBreachText}`}</Text>
+    <Text>{vm.nearestBreachLine}</Text>
     <Text>{`Customer organizations affected: ${vm.organizationCountText}`}</Text>
     {vm.organizations.slice(0, MAX_ORGANIZATIONS_SHOWN).map((o) => (
-      <Text key={o.name}>{`${o.name}: ${o.countText} request(s)`}</Text>
+      <Text key={o.name}>{`${o.name}: ${o.requestsText}`}</Text>
     ))}
     {vm.organizations.length > MAX_ORGANIZATIONS_SHOWN ? (
       <Text>{`+${vm.organizations.length - MAX_ORGANIZATIONS_SHOWN} more`}</Text>

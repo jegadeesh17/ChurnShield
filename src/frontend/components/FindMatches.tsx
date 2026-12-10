@@ -5,7 +5,7 @@ import { FIND_MATCHES_LABEL, findMatchesPrompt, toFindMatchesViewModel, type Rov
 
 export const FindMatches = () => {
   const [bugKey, setBugKey] = useState<string | null>(null);
-  const [rovoState, setRovoState] = useState<RovoState>('available');
+  const [rovoState, setRovoState] = useState<RovoState>('checking');
   const [opening, setOpening] = useState(false);
 
   useEffect(() => {
@@ -19,7 +19,8 @@ export const FindMatches = () => {
     void rovo
       .isEnabled()
       .then((enabled) => setRovoState(enabled ? 'available' : 'unavailable'))
-      .catch(() => setRovoState('unavailable'));
+      // A failed check is not proof that Rovo is missing, so keep the button and the manual route.
+      .catch(() => setRovoState('rejected'));
   }, []);
 
   if (bugKey === null) return null;

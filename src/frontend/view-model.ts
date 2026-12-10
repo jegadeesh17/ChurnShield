@@ -6,6 +6,7 @@ export const VIEWER_NOTICE = 'Figures are based on customer requests you can vie
 export const MISMATCH_TEXT = 'Priority mismatch';
 export const NO_RUNNING_SLA = 'No running SLA';
 export const NO_ORGANIZATION = 'No organization';
+export const NOT_APPLICABLE = 'Not applicable';
 
 export interface PanelRowView {
   key: string;
@@ -32,9 +33,11 @@ export type PanelViewModel =
       mismatchText: string | null;
       priorityNote: string | null;
       organizationCountText: string;
-      organizations: { name: string; countText: string }[];
+      organizations: { name: string; countText: string; requestsText: string }[];
       noOrganizationText: string | null;
       nearestBreachText: string;
+      /** The full line: a label and the nearest breach, or "No running SLA" on its own. */
+      nearestBreachLine: string;
       rows: PanelRowView[];
       truncatedNote: string | null;
     };
@@ -47,6 +50,17 @@ export function formatDuration(ms: number): string {
   const m = totalMinutes % 60;
   if (h === 0) return `${m} m`;
   return m === 0 ? `${h} h` : `${h} h ${m} m`;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+/** "15 Dec 2026, 10:00 UTC". UTC, so the text is the same for every viewer and every test machine. */
+export function formatEvaluatedAt(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Evaluation time unavailable';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const time = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  return `Evaluated at ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${time}\u00a0UTC`;
 }
 
 /** AC-45 and AC-46: what to say instead of figures when no open request is linked. */
@@ -73,10 +87,11 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
     case 'ok': {
       const i = result.impact;
       const nearest = i.nearestBreach;
+      const nearestBreachText = nearest ? `${nearest.requestKey} in ${formatDuration(nearest.remainingMs)}` : NO_RUNNING_SLA;
       return {
         kind: 'ok',
         notice,
-        evaluatedAtText: `Evaluated at ${result.evaluatedAt}`,
+        evaluatedAtText: formatEvaluatedAt(result.evaluatedAt),
         openCountText: String(i.openCount),
         resolvedCountText: String(i.resolvedCount),
         breachedText: String(i.breachedCount),
@@ -90,13 +105,18 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
           ? null
           : `Priority '${result.priorityName ?? 'No priority'}' is not recognised, so no mismatch check was made.`,
         organizationCountText: String(i.distinctOrganizationCount),
-        organizations: i.organizations.map((o) => ({ name: o.name, countText: String(o.requestCount) })),
+        organizations: i.organizations.map((o) => ({
+          name: o.name,
+          countText: String(o.requestCount),
+          requestsText: `${o.requestCount} ${o.requestCount === 1 ? 'request' : 'requests'}`,
+        })),
         noOrganizationText: i.noOrganizationCount > 0 ? `${NO_ORGANIZATION}: ${i.noOrganizationCount}` : null,
-        nearestBreachText: nearest ? `${nearest.requestKey} in ${formatDuration(nearest.remainingMs)}` : NO_RUNNING_SLA,
+        nearestBreachText,
+        nearestBreachLine: nearest ? `Nearest SLA breach: ${nearestBreachText}` : NO_RUNNING_SLA,
         rows: i.rows.map((r) => ({
           key: r.key,
           slaLabel: r.slaLabel,
-          remainingText: r.remainingMs === null ? '' : formatDuration(r.remainingMs),
+          remainingText: r.remainingMs === null ? NOT_APPLICABLE : formatDuration(r.remainingMs),
           organizationsText: r.organizationNames.length > 0 ? r.organizationNames.join(', ') : NO_ORGANIZATION,
         })),
         truncatedNote: result.truncated
@@ -109,6 +129,8 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
 
 export const FIND_MATCHES_LABEL = 'Find hidden matches';
 export const ROVO_HELPER_TEXT = 'Opens Rovo chat. Requires Rovo.';
+export const ROVO_CHECKING_TEXT = 'Checking whether Rovo is available.';
+export const ROVO_UNAVAILABLE_TEXT = 'Rovo is not available for you on this site. Find hidden matches needs Rovo.';
 export const ROVO_MANUAL_INSTRUCTION = 'Open Rovo chat, choose ChurnShield, and paste:';
 
 /** The first message sent to the ChurnShield agent for a bug (AC-13). */
@@ -116,7 +138,11 @@ export function findMatchesPrompt(bugKey: string): string {
   return `Find open customer requests that describe the same problem as bug ${bugKey} and are not linked to it yet.`;
 }
 
-export type RovoState = 'available' | 'unavailable' | 'rejected';
+/**
+ * `checking` until `rovo.isEnabled` answers; `unavailable` when it says no; `rejected` when the
+ * availability check or `rovo.open` fails, so Rovo may still work and the manual route is offered.
+ */
+export type RovoState = 'checking' | 'available' | 'unavailable' | 'rejected';
 
 export interface FindMatchesViewModel {
   showButton: boolean;
@@ -127,11 +153,19 @@ export interface FindMatchesViewModel {
 
 /** Rovo availability never affects the impact figures (AC-43). */
 export function toFindMatchesViewModel(bugKey: string, rovoState: RovoState): FindMatchesViewModel {
-  const manual = rovoState !== 'available';
-  return {
-    showButton: rovoState !== 'unavailable',
-    helperText: ROVO_HELPER_TEXT,
-    manualInstruction: manual ? ROVO_MANUAL_INSTRUCTION : null,
-    manualPrompt: manual ? findMatchesPrompt(bugKey) : null,
-  };
+  switch (rovoState) {
+    case 'checking':
+      return { showButton: false, helperText: ROVO_CHECKING_TEXT, manualInstruction: null, manualPrompt: null };
+    case 'unavailable':
+      return { showButton: false, helperText: ROVO_UNAVAILABLE_TEXT, manualInstruction: null, manualPrompt: null };
+    case 'available':
+      return { showButton: true, helperText: ROVO_HELPER_TEXT, manualInstruction: null, manualPrompt: null };
+    case 'rejected':
+      return {
+        showButton: true,
+        helperText: ROVO_HELPER_TEXT,
+        manualInstruction: ROVO_MANUAL_INSTRUCTION,
+        manualPrompt: findMatchesPrompt(bugKey),
+      };
+  }
 }
