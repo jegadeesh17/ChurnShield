@@ -87,6 +87,8 @@ export function seedStep(req: AdminRequest, deps: AdminDeps = liveDeps): Promise
   return run('load', req, deps, (seeder) => {
     const payload = (req.payload ?? {}) as { serviceDeskId?: unknown; engineeringProjectKey?: unknown };
     const { serviceDeskId, engineeringProjectKey } = payload;
+    // Both picks or neither: with neither, a recorded load supplies the projects and no ledger refuses the step.
+    if (serviceDeskId === undefined && engineeringProjectKey === undefined) return seeder.loadStep();
     if (typeof serviceDeskId !== 'string' || typeof engineeringProjectKey !== 'string') throw new InvalidInputError();
     return seeder.loadStep({ serviceDeskId, engineeringProjectKey });
   });

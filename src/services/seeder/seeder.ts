@@ -45,6 +45,14 @@ export interface SeedTarget {
   engineeringProjectKey: string;
 }
 
+/** The projects a recorded load uses; display only. Names fall back to the key when the caller cannot see the project. */
+export interface SeedTargetView {
+  serviceProjectKey: string;
+  serviceProjectName: string;
+  engineeringProjectKey: string;
+  engineeringProjectName: string;
+}
+
 export interface SeedStatusView {
   jsm: 'available' | 'missing';
   serviceDesks: ServiceDesk[];
@@ -55,12 +63,20 @@ export interface SeedStatusView {
   blockedReason?: string; // AC-39, AC-41
   /** Issue keys and demo organization names that removal found but could not prove it created, so left unchanged. */
   foundNotDeleted?: string[];
+  /** Set whenever `state` is not 'none'. */
+  target?: SeedTargetView;
+  /** Set with `target`: the caller is the administrator who started the recorded load. */
+  startedByYou?: boolean;
 }
+
+/** `refused` means the step changed nothing; `warning` means it finished but left items unresolved or skipped. */
+export type SeedOutcome = 'success' | 'warning' | 'refused';
 
 export interface SeedProgress {
   done: boolean;
   phase: string;
   message: string;
+  outcome: SeedOutcome;
   status: SeedStatusView;
 }
 
@@ -75,7 +91,8 @@ export interface SeederDeps {
 
 export interface Seeder {
   status(): Promise<SeedStatusView>;
-  loadStep(target: SeedTarget): Promise<SeedProgress>;
+  /** The target is ignored when a ledger exists and required when none does. */
+  loadStep(target?: SeedTarget): Promise<SeedProgress>;
   removeStep(): Promise<SeedProgress>;
 }
 
@@ -152,12 +169,24 @@ export function createSeeder(d: SeederDeps): Seeder {
     };
   }
 
+  function targetOf(lists: Lists, ledger: SeedLedger): SeedTargetView {
+    const desk = lists.serviceDesks.find((s) => s.projectKey === ledger.serviceProjectKey);
+    const project = lists.engineeringProjects.find((p) => p.key === ledger.engineeringProjectKey);
+    return {
+      serviceProjectKey: ledger.serviceProjectKey,
+      serviceProjectName: desk?.projectName ?? ledger.serviceProjectKey,
+      engineeringProjectKey: ledger.engineeringProjectKey,
+      engineeringProjectName: project?.name ?? ledger.engineeringProjectKey,
+    };
+  }
+
   function compose(lists: Lists, ledger: SeedLedger | undefined): SeedStatusView {
     return {
       ...lists,
       state: ledger ? STATE_OF[ledger.status] : 'none',
       created: createdFrom(ledger),
       ...(ledger?.observedSla ? { observedSla: ledger.observedSla } : {}),
+      ...(ledger ? { target: targetOf(lists, ledger), startedByYou: isLoadingAdmin(ledger) } : {}),
     };
   }
 
@@ -166,36 +195,37 @@ export function createSeeder(d: SeederDeps): Seeder {
     return compose(await readLists(), ledger);
   }
 
-  async function loadStep(target: SeedTarget): Promise<SeedProgress> {
+  async function loadStep(target?: SeedTarget): Promise<SeedProgress> {
     const startMs = d.clock();
     const lists = await readLists();
-    const stop = async (phase: string, message: string): Promise<SeedProgress> => ({
+    const stop = async (phase: string, message: string, outcome: SeedOutcome): Promise<SeedProgress> => ({
       done: true,
       phase,
       message,
+      outcome,
       status: compose(lists, await loadLedger(d.store)),
     });
-    if (lists.blockedReason) return stop('blocked', lists.blockedReason);
+    if (lists.blockedReason) return stop('blocked', lists.blockedReason, 'refused');
 
     const token = d.newId();
-    if (!(await acquireLock(d.store, token, d.clock()))) return stop('busy', SEED_BUSY);
+    if (!(await acquireLock(d.store, token, d.clock()))) return stop('busy', SEED_BUSY, 'refused');
     try {
       const existing = await loadLedger(d.store);
-      if (existing?.status === 'loaded') return await stop('done', SEED_ALREADY_PRESENT);
-      if (existing?.status === 'removing') return await stop('removing', SEED_REMOVING);
+      if (existing?.status === 'loaded') return await stop('done', SEED_ALREADY_PRESENT, 'success');
+      if (existing?.status === 'removing') return await stop('removing', SEED_REMOVING, 'refused');
       if (existing) {
         // A partial load continues with the targets and the owner recorded in its ledger; the current picks are ignored.
-        if (!isLoadingAdmin(existing)) return await stop('other-admin', SEED_OTHER_ADMIN);
+        if (!isLoadingAdmin(existing)) return await stop('other-admin', SEED_OTHER_ADMIN, 'refused');
         return await runLoad(lists, existing, startMs);
       }
-      const desk = lists.serviceDesks.find((s) => s.id === target.serviceDeskId);
-      const projectKnown = lists.engineeringProjects.some((p) => p.key === target.engineeringProjectKey);
-      if (!desk || !projectKnown) return await stop('invalid', MESSAGES['invalid-input']);
+      const desk = target && lists.serviceDesks.find((s) => s.id === target.serviceDeskId);
+      const projectKnown = target && lists.engineeringProjects.some((p) => p.key === target.engineeringProjectKey);
+      if (!target || !desk || !projectKnown) return await stop('invalid', MESSAGES['invalid-input'], 'refused');
       const created = newLedger(desk, target.engineeringProjectKey);
       await saveLedger(d.store, created);
       return await runLoad(lists, created, startMs);
     } catch (err) {
-      if (err instanceof BlockedError) return await stop('blocked', MESSAGES.blocked);
+      if (err instanceof BlockedError) return await stop('blocked', MESSAGES.blocked, 'refused');
       throw err;
     } finally {
       await releaseLock(d.store, token);
@@ -491,7 +521,13 @@ export function createSeeder(d: SeederDeps): Seeder {
       const phaseStartMs = d.clock();
       const result = await phase.run();
       if (!result.complete) {
-        return { done: false, phase: phase.name, message: SEED_PHASE_MESSAGES[phase.name], status: compose(lists, ledger) };
+        return {
+          done: false,
+          phase: phase.name,
+          message: SEED_PHASE_MESSAGES[phase.name],
+          outcome: 'success',
+          status: compose(lists, ledger),
+        };
       }
       if (phase.log && result.count > 0) logEvent('seed.phase.done', { count: result.count, durationMs: d.clock() - phaseStartMs });
     }
@@ -504,6 +540,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       done: true,
       phase: 'done',
       message: unresolved ? SEED_LOADED_WITH_UNRESOLVED : SEED_LOADED,
+      outcome: unresolved ? 'warning' : 'success',
       status: compose(lists, ledger),
     };
   }
@@ -524,7 +561,13 @@ export function createSeeder(d: SeederDeps): Seeder {
     const lists = await readLists();
     const token = d.newId();
     if (!(await acquireLock(d.store, token, d.clock()))) {
-      return { done: true, phase: 'busy', message: SEED_BUSY, status: compose(lists, await loadLedger(d.store)) };
+      return {
+        done: true,
+        phase: 'busy',
+        message: SEED_BUSY,
+        outcome: 'refused',
+        status: compose(lists, await loadLedger(d.store)),
+      };
     }
     try {
       const ledger = await loadLedger(d.store);
@@ -541,6 +584,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       done: true,
       phase: 'done',
       message: found.length > 0 ? SEED_NOTHING_TO_REMOVE_FOUND : SEED_NOTHING_TO_REMOVE,
+      outcome: found.length > 0 ? 'warning' : 'success',
       status: { ...compose(lists, undefined), ...(found.length > 0 ? { foundNotDeleted: found } : {}) },
     };
   }
@@ -675,7 +719,13 @@ export function createSeeder(d: SeederDeps): Seeder {
         const item = ledger.items[id];
         if (item?.kind !== phase.kind || !isCandidate(item)) continue;
         if (overBudget()) {
-          return { done: false, phase: phase.name, message: SEED_REMOVE_PHASE_MESSAGES[phase.name], status: compose(lists, ledger) };
+          return {
+            done: false,
+            phase: phase.name,
+            message: SEED_REMOVE_PHASE_MESSAGES[phase.name],
+            outcome: 'success',
+            status: compose(lists, ledger),
+          };
         }
         if (await phase.run(id)) count++;
       }
@@ -709,6 +759,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       done: true,
       phase: 'done',
       message: found.length > 0 ? SEED_REMOVED_WITH_SKIPPED : SEED_REMOVED,
+      outcome: found.length > 0 ? 'warning' : 'success',
       status: { ...compose(lists, undefined), ...(found.length > 0 ? { foundNotDeleted: found } : {}) },
     };
   }

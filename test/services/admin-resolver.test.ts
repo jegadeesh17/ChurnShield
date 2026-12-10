@@ -84,6 +84,41 @@ describe('admin resolver', () => {
     expect(removed.status.state).toBe('none');
   });
 
+  it('accepts a load step with both picks or with neither (ADR-0023)', async () => {
+    const { store, deps } = setup();
+    const noPicks = data(await seedStep({ context, payload: {} }, deps));
+    expect(noPicks.outcome).toBe('refused');
+    expect(await loadLedger(store)).toBeUndefined();
+    const noPayload = data(await seedStep({ context }, deps));
+    expect(noPayload.outcome).toBe('refused');
+    const both = data(await seedStep({ context, payload: TARGET }, deps));
+    expect(both.outcome).toBe('success');
+    expect((await loadLedger(store))?.serviceProjectKey).toBe('ITS');
+    // With a ledger recorded, a step with no picks continues it.
+    let progress = data(await seedStep({ context, payload: {} }, deps));
+    for (let i = 0; i < 100 && !progress.done; i++) progress = data(await seedStep({ context, payload: {} }, deps));
+    expect(progress.status.state).toBe('loaded');
+    expect(progress.outcome).toBe('success');
+  });
+
+  it.each([
+    ['only the service desk', { serviceDeskId: '1' }],
+    ['only the project key', { engineeringProjectKey: 'PLAT' }],
+    ['a non-string service desk', { serviceDeskId: 1, engineeringProjectKey: 'PLAT' }],
+    ['a null project key', { serviceDeskId: '1', engineeringProjectKey: null }],
+    ['a null service desk alone', { serviceDeskId: null }],
+  ])('rejects a load step with %s as invalid input and writes nothing', async (_name, payload) => {
+    const { fake, store, deps } = setup();
+    const result = await seedStep({ context, payload }, deps);
+    expect(result).toEqual({
+      ok: false,
+      code: 'invalid-input',
+      message: `Loading demo data failed. ${MESSAGES['invalid-input']}`,
+    });
+    expect(fake.writeLog).toEqual([]);
+    expect(await loadLedger(store)).toBeUndefined();
+  });
+
   it('takes the account id from the Forge context and ignores one in the payload', async () => {
     const { fake, store, deps } = setup();
     fake.accountId = 'acct-real';
@@ -118,9 +153,9 @@ describe('admin resolver', () => {
     expect(fake.writeLog).toEqual([]);
   });
 
-  it('rejects a payload with missing or non-string fields', async () => {
+  it('rejects a payload with a non-string field or only one pick', async () => {
     const { fake, deps } = setup();
-    for (const payload of [undefined, {}, { serviceDeskId: 1, engineeringProjectKey: 'PLAT' }, { serviceDeskId: '1' }]) {
+    for (const payload of [{ serviceDeskId: 1, engineeringProjectKey: 'PLAT' }, { serviceDeskId: '1' }]) {
       const result = await seedStep({ context, payload }, deps);
       expect(result).toEqual({
         ok: false,
