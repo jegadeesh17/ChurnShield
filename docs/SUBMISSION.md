@@ -34,6 +34,6 @@ The Breached and Near breach counts and the nearest SLA breach time come from yo
 
 ## Why this is new
 
-Jira shows a bug's priority. Jira Service Management shows each customer request and its SLA. Out of the box, neither weighs the requests behind a bug against that priority, and linking requests to a bug is manual, so reports that customers write in different words often never reach it.
+Jira shows a bug's priority, and Jira Service Management shows each customer request and its SLA. JSM's Similar requests panel lists recent requests with similar titles, and Marketplace apps rank issues by CRM deal value or find duplicate tickets. None of the tools we checked weighs the open requests linked to an engineering bug, their SLA state and the customers behind them against that bug's priority.
 
-ChurnShield adds two things. First, a customer- and SLA-weighted priority mismatch across JSM and Jira: open linked requests, their SLA state and the number of distinct customer organizations are scored by a fixed, deterministic formula, then compared with the bug's priority. Second, a Rovo agent finds open requests that describe the same problem but are not linked, and links only the ones a person confirms. It never changes priority and never contacts customers.
+ChurnShield adds two things. First, a customer- and SLA-weighted priority mismatch across JSM and Jira: open linked requests, their SLA state and the number of distinct customer organizations are scored by a fixed, deterministic formula, then compared with the bug's priority. Second, a Rovo agent finds open requests that describe the same problem in different words but are not linked, and links only the ones a person confirms. It never changes priority and never contacts customers.
