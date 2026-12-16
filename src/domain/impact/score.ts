@@ -44,6 +44,8 @@ function classify(
       return { label: 'paused', points: 0, remainingMs: null };
     case 'none':
       return { label: 'no SLA', points: 0, remainingMs: null };
+    case 'unavailable':
+      return { label: 'SLA not visible to you', points: 0, remainingMs: null };
     case 'running': {
       const remaining = sla.breachAtMs - evaluatedAtMs;
       if (remaining <= 0) return { label: 'breached', points: SCORE_WEIGHTS.breached, remainingMs: null };
@@ -83,6 +85,7 @@ export function computeImpact(input: ImpactInput): ImpactResult {
   let nearBreachCount = 0;
   let pausedCount = 0;
   let noSlaCount = 0;
+  let unavailableSlaCount = 0;
   let slaPoints = 0;
   let noOrganizationCount = 0;
   let nearest: { requestKey: string; remainingMs: number } | null = null;
@@ -96,6 +99,7 @@ export function computeImpact(input: ImpactInput): ImpactResult {
     else if (c.label === 'near breach') nearBreachCount++;
     else if (c.label === 'paused') pausedCount++;
     else if (c.label === 'no SLA') noSlaCount++;
+    else if (c.label === 'SLA not visible to you') unavailableSlaCount++;
 
     if (r.sla.kind === 'running' && c.remainingMs !== null) {
       if (nearest === null || c.remainingMs < nearest.remainingMs) {
@@ -139,6 +143,7 @@ export function computeImpact(input: ImpactInput): ImpactResult {
     nearBreachCount,
     pausedCount,
     noSlaCount,
+    unavailableSlaCount,
     rows,
     organizations: orgList,
     distinctOrganizationCount,

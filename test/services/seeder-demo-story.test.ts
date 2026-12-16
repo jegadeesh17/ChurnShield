@@ -267,7 +267,7 @@ describe('observed SLA counts', () => {
       return key;
     };
     const progress = await loadAll(s.seeder);
-    const expected = { breached: 1, nearBreach: 1, onTrack: 1, paused: 1, noSla: 1 };
+    const expected = { breached: 1, nearBreach: 1, onTrack: 1, paused: 1, noSla: 1, notVisible: 0 };
     expect(progress.status.observedSla).toEqual(expected);
     expect((await loadLedger(s.store))?.observedSla).toEqual(expected);
   });
@@ -326,7 +326,7 @@ describe('ImpactService.observeRequests', () => {
     expect(result.rows.map((r) => r.key)).toEqual([keyOf('U1')]);
   });
 
-  it('excludes a request whose SLA cannot be read, as the panel does', async () => {
+  it('keeps a request whose SLA cannot be read and counts it as unavailable, as the panel does', async () => {
     const { fake, impact, keyOf } = await loaded();
     const original = fake.getSla.bind(fake);
     fake.getSla = async (key: string) => {
@@ -334,7 +334,8 @@ describe('ImpactService.observeRequests', () => {
       return original(key);
     };
     const result = await impact.observeRequests(PLANTED.map(keyOf));
-    expect(result.openCount).toBe(4);
+    expect(result.openCount).toBe(5);
+    expect(result.unavailableSlaCount).toBe(1);
   });
 
   it('lets a transient failure through so the seeder can retry', async () => {

@@ -92,6 +92,62 @@ describe('rule 3: SLA points', () => {
   });
 });
 
+describe('unavailable SLA: the viewer cannot see it (AC-11, AC-74)', () => {
+  const unavailable: SlaSnapshot = { kind: 'unavailable' };
+
+  it('counts the request as open with the row label and no SLA points', () => {
+    const r = run([req('SUP-1', { sla: unavailable })]);
+    expect(r.openCount).toBe(1);
+    expect(r.unavailableSlaCount).toBe(1);
+    expect(r.rows[0].slaLabel).toBe('SLA not visible to you');
+    expect(r.rows[0].remainingMs).toBeNull();
+    expect(r.score).toBe(1);
+  });
+  it('counts its organizations and leaves the other SLA counts alone', () => {
+    const r = run([req('SUP-1', { sla: unavailable, orgs: [org('a')] })]);
+    expect(r.distinctOrganizationCount).toBe(1);
+    expect(r.score).toBe(SCORE_WEIGHTS.openRequest + SCORE_WEIGHTS.organization);
+    expect([r.breachedCount, r.nearBreachCount, r.pausedCount, r.noSlaCount]).toEqual([0, 0, 0, 0]);
+    expect(r.nearestBreach).toBeNull();
+  });
+  it('scores only the visible SLAs in a mix and counts the unavailable ones', () => {
+    const r = run([
+      req('SUP-1', { sla: { kind: 'breached' } }),
+      req('SUP-2', { sla: running(H) }),
+      req('SUP-3', { sla: unavailable }),
+      req('SUP-4', { sla: unavailable }),
+    ]);
+    expect(r.breachedCount).toBe(1);
+    expect(r.nearBreachCount).toBe(1);
+    expect(r.unavailableSlaCount).toBe(2);
+    expect(r.score).toBe(4 * SCORE_WEIGHTS.openRequest + SCORE_WEIGHTS.breached + SCORE_WEIGHTS.nearBreach);
+  });
+  it('does not count a resolved request as unavailable', () => {
+    const r = run([req('SUP-1', { sla: unavailable, status: 'done' }), req('SUP-2')]);
+    expect(r.unavailableSlaCount).toBe(0);
+    expect(r.resolvedCount).toBe(1);
+  });
+  it('keeps score equal to the sum of the shown terms over a table of mixed inputs (AC-62)', () => {
+    const slas: SlaSnapshot[] = [none, { kind: 'paused' }, { kind: 'breached' }, running(2 * H), running(30 * H), unavailable];
+    for (let n = 0; n < 200; n++) {
+      const requests = Array.from({ length: n % 9 }, (_, i) =>
+        req(`SUP-${i + 1}`, {
+          sla: slas[(n * 7 + i * 3) % slas.length],
+          orgs: i % 3 === 0 ? [] : [org(String((n + i) % 4))],
+          status: (n + i) % 5 === 0 ? 'done' : 'new',
+        }),
+      );
+      const r = run(requests);
+      expect(r.score, `input ${n}`).toBe(
+        r.openCount * SCORE_WEIGHTS.openRequest +
+          r.breachedCount * SCORE_WEIGHTS.breached +
+          r.nearBreachCount * SCORE_WEIGHTS.nearBreach +
+          r.distinctOrganizationCount * SCORE_WEIGHTS.organization,
+      );
+    }
+  });
+});
+
 describe('rule 4: each distinct organization scores 2 points', () => {
   it('counts organizations by id and sorts them by name (AC-29)', () => {
     const r = run([

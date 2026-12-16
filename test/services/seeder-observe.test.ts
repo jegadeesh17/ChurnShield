@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryJiraJsm } from '../../src/adapters/fake/jira-jsm-fake';
 import { TransientApiError } from '../../src/ports/jira-jsm';
 import { createImpactService } from '../../src/services/impact-service';
-import { loadLedger } from '../../src/services/seeder/ledger';
+import { loadLedger, saveLedger } from '../../src/services/seeder/ledger';
 import { createSeeder, type SeedProgress, type SeedTarget } from '../../src/services/seeder/seeder';
 import { SEED_LOADED } from '../../src/shared/messages';
 import { MemoryStore } from '../../src/storage/kv';
@@ -113,13 +113,36 @@ describe('seeder observe phase', () => {
     };
 
     const progress = await loadAll(seeder);
-    const expected = { breached: 1, nearBreach: 1, onTrack: 1, paused: 1, noSla: 1 };
+    const expected = { breached: 1, nearBreach: 1, onTrack: 1, paused: 1, noSla: 1, notVisible: 0 };
     expect(progress.done).toBe(true);
     expect(progress.status.state).toBe('loaded');
     expect(progress.status.observedSla).toEqual(expected);
     const ledger = await loadLedger(store);
     expect(ledger?.status).toBe('loaded');
     expect(ledger?.observedSla).toEqual(expected);
+  });
+
+  it('reports the planted requests whose SLA the user cannot see as notVisible (ADR-0027)', async () => {
+    const { fake, store, seeder } = setup();
+    fake.slaInvisibleKeys.add('ITS-2');
+    fake.slaInvisibleKeys.add('ITS-4');
+    const progress = await loadAll(seeder);
+    expect(progress.status.observedSla?.notVisible).toBe(2);
+    expect((await loadLedger(store))?.observedSla?.notVisible).toBe(2);
+    const o = progress.status.observedSla!;
+    expect(o.breached + o.nearBreach + o.onTrack + o.paused + o.noSla + (o.notVisible ?? 0)).toBe(5);
+  });
+
+  it('reads a ledger written before notVisible existed without error (ADR-0027)', async () => {
+    const { store, seeder } = setup();
+    await loadAll(seeder);
+    const ledger = (await loadLedger(store))!;
+    const old = { ...ledger.observedSla! };
+    delete old.notVisible;
+    await saveLedger(store, { ...ledger, observedSla: old });
+    const status = await seeder.status();
+    expect(status.observedSla).toEqual(old);
+    expect(status.observedSla?.notVisible).toBeUndefined();
   });
 
   it('AC-38: the freshly loaded bug shows no linked requests, priority Low and no mismatch', async () => {

@@ -662,6 +662,7 @@ export function createSeeder(d: SeederDeps): Seeder {
           onTrack: impact.rows.filter((r) => r.slaLabel === 'on track').length,
           paused: impact.pausedCount,
           noSla: impact.noSlaCount,
+          notVisible: impact.unavailableSlaCount,
         },
         updatedAtMs: d.clock(),
       };

@@ -49,7 +49,7 @@ export function createImpactService(d: { port: JiraJsmPort; clock: () => number 
 } {
   const { port, clock } = d;
 
-  /** Reads the requests the user can view, sorted and capped, and their SLAs. A request whose SLA is not viewable is dropped. */
+  /** Reads the requests the user can view, sorted and capped, and their SLAs. A request whose SLA is not viewable stays, with an unavailable SLA (ADR-0027). */
   async function evaluate(linkedKeys: readonly string[]): Promise<{ requests: ImpactRequest[]; truncated: boolean }> {
     const visible = (await port.getRequests(linkedKeys))
       .filter((r) => r.isServiceRequest)
@@ -57,22 +57,22 @@ export function createImpactService(d: { port: JiraJsmPort; clock: () => number 
     const truncated = visible.length > MAX_LINKED_REQUESTS;
     const evaluated = visible.slice(0, MAX_LINKED_REQUESTS);
 
-    const slas = await mapWithConcurrency(evaluated, SLA_CONCURRENCY, async (r): Promise<SlaSnapshot | null> => {
+    const slas = await mapWithConcurrency(evaluated, SLA_CONCURRENCY, async (r): Promise<SlaSnapshot> => {
       if (r.statusCategory === 'done') return { kind: 'none' };
       try {
         return await port.getSla(r.key);
       } catch (err) {
-        if (err instanceof NotVisibleError) return null; // not viewable: excluded everywhere (AC-11)
+        if (err instanceof NotVisibleError) return { kind: 'unavailable' }; // the request is viewable, only its SLA is not
         throw err;
       }
     });
 
-    const requests: ImpactRequest[] = [];
-    evaluated.forEach((r, i) => {
-      const sla = slas[i];
-      if (sla === null) return;
-      requests.push({ key: r.key, statusCategory: r.statusCategory, sla, organizations: r.organizations });
-    });
+    const requests: ImpactRequest[] = evaluated.map((r, i) => ({
+      key: r.key,
+      statusCategory: r.statusCategory,
+      sla: slas[i]!,
+      organizations: r.organizations,
+    }));
     return { requests, truncated };
   }
 

@@ -21,6 +21,8 @@ export interface ObservedSla {
   onTrack: number;
   paused: number;
   noSla: number;
+  /** Absent in a ledger written before hidden SLAs were counted. */
+  notVisible?: number;
 }
 
 export interface BugPriority {

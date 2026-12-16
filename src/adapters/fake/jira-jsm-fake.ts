@@ -63,6 +63,8 @@ export interface FakeData {
   links?: FakeLink[];
   /** Keys the current user cannot view. Everything else is visible. */
   invisibleKeys?: string[];
+  /** Keys the current user can view but whose SLA they cannot read. */
+  slaInvisibleKeys?: string[];
 }
 
 export type FakeWrite = { method: string; [field: string]: unknown };
@@ -97,6 +99,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   readonly issues = new Map<string, StoredIssue>();
   readonly links: FakeLink[] = [];
   readonly invisibleKeys = new Set<string>();
+  readonly slaInvisibleKeys = new Set<string>();
   readonly writeLog: FakeWrite[] = [];
   /** Every port call as method or method:detail, in order. */
   readonly callLog: string[] = [];
@@ -136,6 +139,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     for (const i of data.issues) this.addIssue(i);
     for (const l of data.links ?? []) this.links.push({ ...l });
     for (const k of data.invisibleKeys ?? []) this.invisibleKeys.add(k);
+    for (const k of data.slaInvisibleKeys ?? []) this.slaInvisibleKeys.add(k);
   }
 
   addIssue(i: FakeIssue): StoredIssue {
@@ -232,7 +236,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   async getSla(requestKey: string): Promise<SlaSnapshot> {
     this.enter('getSla', requestKey);
     const issue = this.issues.get(requestKey);
-    if (!issue || !this.isVisible(requestKey)) throw new NotVisibleError();
+    if (!issue || !this.isVisible(requestKey) || this.slaInvisibleKeys.has(requestKey)) throw new NotVisibleError();
     return issue.sla;
   }
 

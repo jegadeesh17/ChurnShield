@@ -151,11 +151,63 @@ describe('visibility and resolved requests', () => {
     expect(r.impact.organizations.map((o) => o.name)).not.toContain('Fixture Org 2');
   });
 
-  it('drops a request whose SLA read is not viewable (AC-11)', async () => {
+  it('keeps a request whose SLA read is not viewable, labelled and with no SLA points (AC-11)', async () => {
     const { port, service } = make();
     port.failNext('getSla', new NotVisibleError());
     const r = await ok(service);
-    expect(r.impact.openCount).toBe(2);
+    expect(r.impact.openCount).toBe(3);
+    expect(r.impact.unavailableSlaCount).toBe(1);
+    expect(r.impact.rows.filter((x) => x.slaLabel === 'SLA not visible to you')).toHaveLength(1);
+    expect(r.impact.organizations.reduce((n, o) => n + o.requestCount, 0)).toBe(3);
+  });
+
+  it('counts every open request and organization when no SLA is viewable (AC-11)', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    data.slaInvisibleKeys = ['SUP-1', 'SUP-2', 'SUP-3'];
+    const r = await ok(make(data).service);
+    expect(r.impact.openCount).toBe(3);
+    expect(r.impact.distinctOrganizationCount).toBe(3);
+    expect(r.impact.unavailableSlaCount).toBe(3);
+    expect(r.impact.rows.every((x) => x.slaLabel === 'SLA not visible to you' && x.remainingMs === null)).toBe(true);
+    // 3 open requests + 3 organizations x 2, and no SLA points
+    expect(r.impact.score).toBe(9);
+  });
+
+  it('scores only the viewable SLAs when viewable and unavailable ones are mixed (AC-74)', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    const sla = (key: string, s: FakeIssue['sla']) => {
+      data.issues.find((i) => i.key === key)!.sla = s;
+    };
+    sla('SUP-1', { kind: 'breached' });
+    sla('SUP-2', { kind: 'breached' }); // hidden below, so it must not count
+    sla('SUP-3', { kind: 'running', breachAtMs: NOW + H });
+    data.slaInvisibleKeys = ['SUP-2'];
+    const r = await ok(make(data).service);
+    expect(r.impact.breachedCount).toBe(1);
+    expect(r.impact.nearBreachCount).toBe(1);
+    expect(r.impact.unavailableSlaCount).toBe(1);
+    // 3 open + 3 for breached + 2 for near breach + 3 organizations x 2
+    expect(r.impact.score).toBe(14);
+  });
+
+  it('still excludes a request the user cannot view at all, even when another SLA is hidden (AC-11)', async () => {
+    const data = structuredClone(SCENARIOS['invisible-request']);
+    data.slaInvisibleKeys = ['SUP-1'];
+    const r = await ok(make(data).service);
+    expect(r.impact.openCount).toBe(1);
+    expect(r.impact.unavailableSlaCount).toBe(1);
+    expect(r.impact.rows.map((x) => x.key)).toEqual(['SUP-1']);
+  });
+
+  it('does not count a resolved request as unavailable, and does not read its SLA (AC-5)', async () => {
+    const data = structuredClone(SCENARIOS['resolved-request']);
+    data.slaInvisibleKeys = ['SUP-2'];
+    const { port, service } = make(data);
+    const r = await ok(service);
+    expect(r.impact.openCount).toBe(1);
+    expect(r.impact.resolvedCount).toBe(1);
+    expect(r.impact.unavailableSlaCount).toBe(0);
+    expect(port.callLog).not.toContain('getSla:SUP-2');
   });
 
   it('excludes resolved requests and does not read their SLA (AC-5)', async () => {
@@ -206,6 +258,14 @@ describe('errors are all-or-nothing (AC-44)', () => {
     expect(r).toEqual({ state: 'error', retryable: true, message: 'Could not load customer requests. Try again.' });
   });
 
+  it('still fails the panel when a transient error hits one SLA read among hidden ones (AC-44)', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    data.slaInvisibleKeys = ['SUP-1'];
+    const { port, service } = make(data);
+    port.failNext('getSla', new TransientApiError());
+    expect((await service.getPanel(BUG_KEY)).state).toBe('error');
+  });
+
   it('logs the error once with code and status only', async () => {
     const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
     const { port, service } = make();
@@ -225,6 +285,17 @@ describe('errors are all-or-nothing (AC-44)', () => {
   });
 });
 
+describe('observeRequests with hidden SLAs (AC-11)', () => {
+  it('keeps the requests and counts the hidden SLAs', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    data.slaInvisibleKeys = ['SUP-2'];
+    const { service } = make(data);
+    const impact = await service.observeRequests(['SUP-1', 'SUP-2', 'SUP-3']);
+    expect(impact.openCount).toBe(3);
+    expect(impact.unavailableSlaCount).toBe(1);
+  });
+});
+
 describe('consent error (AC-66)', () => {
   it('rejects with the same object from the first port call and from a later one, and logs nothing', async () => {
     const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -236,6 +307,14 @@ describe('consent error (AC-66)', () => {
       await expect(service.getPanel(BUG_KEY)).rejects.toBe(consent);
     }
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('passes through from an SLA read too, not treated as a hidden SLA', async () => {
+    const consent = new Error('needs authentication');
+    consent.name = NEEDS_AUTHENTICATION_ERR;
+    const { port, service } = make();
+    port.failNext('getSla', consent);
+    await expect(service.getPanel(BUG_KEY)).rejects.toBe(consent);
   });
 });
 
