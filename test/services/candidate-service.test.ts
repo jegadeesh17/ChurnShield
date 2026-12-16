@@ -234,6 +234,43 @@ describe('ADR-0020: untrusted, redacted customer text', () => {
     expect(out.candidates[0].untrustedCustomerText.excerpt.length).toBeLessThanOrEqual(300);
     expect(out.candidates[0].untrustedCustomerText.excerpt.endsWith('\u2026')).toBe(true);
   });
+  it('AC-89: redacts a normal-length description exactly as before, whatever the whitespace', async () => {
+    const { service } = make([
+      req(1, { summary: 'Redirect loop', description: 'Mail  jane@acme.example\n\ncall +1 (555) 123-4567 on 2026-12-16' }),
+    ]);
+    const out = await service.find({ bugKey: 'ENG-1' });
+    expect(out.candidates[0].untrustedCustomerText.excerpt).toBe('Mail [redacted] call [redacted] on 2026-12-16');
+  });
+  it('AC-89: 20 candidates with 30,000-character descriptions are redacted within 500 ms', async () => {
+    const filler = `${'1-'.repeat(7_000)} ${'A'.repeat(16_000)}`;
+    const issues = Array.from({ length: 20 }, (_, i) =>
+      req(i + 1, { summary: `Redirect loop ${i}`, description: `Contact jane@acme.example. ${filler}` }),
+    );
+    const { service } = make(issues);
+    const start = performance.now();
+    const out = await service.find({ bugKey: 'ENG-1' });
+    const elapsed = performance.now() - start;
+    expect(out.status).toBe('ok');
+    expect(out.candidates.length).toBeGreaterThanOrEqual(10);
+    for (const c of out.candidates) {
+      expect(c.untrustedCustomerText.excerpt.startsWith('Contact [redacted].')).toBe(true);
+      expect(c.untrustedCustomerText.excerpt.length).toBeLessThanOrEqual(300);
+    }
+    expect(elapsed).toBeLessThan(500);
+  });
+  it('AC-89: an address cut in two by the length limit never reaches the excerpt', async () => {
+    // Each address is 65 characters and shrinks to 10 once redacted, so the excerpt reaches the end of the cut text.
+    // The limit (1,200 characters) falls just after the "@" of the 18th address.
+    const unit = `${'a'.repeat(60)}@x.io `;
+    const description = `abcdefghijklmno ${unit.repeat(40)}`;
+    expect(16 + unit.length * 17 + 62).toBe(1200);
+    const { service } = make([req(1, { summary: 'Redirect loop', description })]);
+    const out = await service.find({ bugKey: 'ENG-1' });
+    const text = out.candidates[0].untrustedCustomerText.excerpt;
+    expect(text.startsWith('abcdefghijklmno [redacted] [redacted]')).toBe(true);
+    expect(text).not.toContain('@');
+    expect(text).not.toContain('aaaa');
+  });
   it('returns the created date as YYYY-MM-DD and the status name', async () => {
     const { service } = make([
       req(1, { summary: 'Redirect loop', created: '2026-12-14T08:30:00.000Z', statusName: 'Waiting for support' }),

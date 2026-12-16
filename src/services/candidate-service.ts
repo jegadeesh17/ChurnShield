@@ -2,6 +2,7 @@ import {
   ACTION_BUDGET_MS,
   CANDIDATE_LIMIT,
   CANDIDATE_WINDOW_DAYS,
+  DESCRIPTION_SCAN_CHARS,
   EXCERPT_CHARS,
   MAX_SERVICE_PROJECTS,
   PROBE_CONCURRENCY,
@@ -18,6 +19,20 @@ import {
 import { mapWithConcurrency } from '../shared/concurrency';
 import { logEvent, type ErrorCode } from '../shared/log';
 import { candidatesFoundMessage, messageFor, noCandidatesMessage } from '../shared/messages';
+
+/**
+ * The start of a description, with whitespace collapsed, cut to DESCRIPTION_SCAN_CHARS before it is redacted so the cost
+ * of redaction does not grow with the length of the text. A word cut in two by the limit is dropped, so half an address
+ * or name never reaches the excerpt unredacted. Text within the limit is returned unchanged apart from the whitespace.
+ */
+function scanWindow(text: string): string {
+  const flat = (typeof text === 'string' ? text : '').replace(/\s+/g, ' ').trim();
+  if (flat.length <= DESCRIPTION_SCAN_CHARS) return flat;
+  const head = flat.slice(0, DESCRIPTION_SCAN_CHARS);
+  if (flat[DESCRIPTION_SCAN_CHARS] === ' ') return head;
+  const lastSpace = head.lastIndexOf(' ');
+  return lastSpace > 0 ? head.slice(0, lastSpace) : head;
+}
 
 export interface SearchDescription {
   serviceProjects: string[];
@@ -187,7 +202,7 @@ export function createCandidateService(d: { port: JiraJsmPort; clock?: () => num
         matchedBy,
         untrustedCustomerText: {
           summary: redact(view.summary, names),
-          excerpt: excerpt(redact(view.descriptionText, names), EXCERPT_CHARS),
+          excerpt: excerpt(redact(scanWindow(view.descriptionText), names), EXCERPT_CHARS),
         },
       }));
 

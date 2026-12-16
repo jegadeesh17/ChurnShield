@@ -12,6 +12,8 @@ export const CANDIDATE_WINDOW_DAYS = 90;
 export const MAX_SERVICE_PROJECTS = 25;
 export const MAX_LINK_KEYS = 10;
 export const EXCERPT_CHARS = 300;
+/** Only this much of a description is redacted; the excerpt shown is far shorter, so the rest is never read. */
+export const DESCRIPTION_SCAN_CHARS = 4 * EXCERPT_CHARS;
 export const STEP_BUDGET_MS = 12_000;
 /** No new per-project candidate search starts once an action has run this long. */
 export const ACTION_BUDGET_MS = 15_000;

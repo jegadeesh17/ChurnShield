@@ -4,7 +4,9 @@ const MIN_PHONE_DIGITS = 7;
 const MIN_NAME_CHARS = 2;
 const MAX_NAME_CHARS = 200;
 
-const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+// The local part and each domain label are length-bounded (64 and 63 characters, the mail standard's limits), so a long
+// run of address characters without an "@" costs a fixed amount per position instead of a scan to the end of the text.
+const EMAIL = /[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+/g;
 // A run of digits and separators that does not continue a longer digit run. A letter next to the run does not
 // stop it being a phone number ("ph5551234").
 const PHONE_LIKE = /(?<!\p{N})\+?\(?\d[\d\s().-]*\d/gu;
