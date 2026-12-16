@@ -28,6 +28,16 @@ describe('why this is new statement', () => {
     expect(whyNew).toContain('customer- and SLA-weighted priority mismatch across JSM and Jira');
   });
 
+  it('names the deterministic, explained score (AC-56)', () => {
+    expect(whyNew).toMatch(/fixed, deterministic formula/);
+    expect(whyNew).toMatch(/explains/);
+  });
+
+  it('keeps the competitor framing (AC-56)', () => {
+    expect(whyNew).toContain("JSM's Similar requests panel");
+    expect(whyNew).toContain('Marketplace apps');
+  });
+
   it('names confirmed linking (AC-56)', () => {
     expect(whyNew).toMatch(/links only the ones a person confirms/);
   });

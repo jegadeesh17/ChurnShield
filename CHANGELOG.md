@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- "Why <level>" line under the impact level that lists the non-zero score terms and the level's minimum, for example "Why Critical: 5 open requests × 1 + 4 organizations × 2 = 13 (Critical is 12 or more).", and a sentence on the mismatch ("Jira priority Low suggests Low impact; customer impact is Critical.").
+- "SLA not visible to you" label and count for linked requests whose SLA the viewer cannot read; they still count as open and earn no SLA points.
+- Direct link to the demo data page, documented next to the install link, and a step 0 in the testing guide on adding Jira Service Management on the Free plan and getting agent access.
 - Jira issue panel that shows the customer impact behind a bug: open linked customer requests, affected organizations, nearest SLA breach, an impact level, and a "Priority mismatch" warning when the impact outranks the Jira priority.
 - Impact score with one rule per level, computed from requests the viewer can see; the Jira priority field is never changed.
 - Panel states for missing Jira Service Management, issues that are not engineering bugs, no linked requests, no open requests, errors with retry, and a refresh throttle.
-- Demo data page for Jira administrators: loads a seeded bug, 13 customer requests and 4 organizations into chosen projects in budgeted steps, records what it created, recovers interrupted loads without duplicates, shapes SLA clocks, and removes only items it can prove it created.
+- Demo data page for Jira administrators: loads a seeded bug, 5 matching customer requests, 3 unrelated requests and 4 organizations into chosen projects in budgeted steps, records what it created, recovers interrupted loads without duplicates, shapes SLA clocks, and removes only items it can prove it created.
 - Rovo agent with three actions: find candidate customer requests (two-pass bounded search, redacted and marked as untrusted text), link requests after Rovo's confirmation card (each key re-validated as the user), and draft-context reads limited to an allowlist of fields with redaction.
 - "Find hidden matches" button on the panel that opens Rovo chat with the ChurnShield agent, with a manual route when Rovo cannot be opened and a clear message when Rovo is not available.
 - Agent evaluation set, scorer and recorded runs.
@@ -21,12 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Demo data now starts with nothing linked: one sample bug with priority Low, 5 matching customer requests, 3 unrelated requests and 4 organizations. Linking the 5 matches in Rovo takes the panel from "No linked customer requests" to Critical with a "Priority mismatch" warning. A load takes 1–2 minutes.
+- Testing guide, submission text, demo video script and README follow the new story; the video opens on the empty panel and runs about 3:21.
+- Renamed default Jira priorities are recognised by their system id; custom priorities show "not recognised" and no mismatch check is made.
 - The demo data page shows the outcome of each step in words and colour (completed, completed with items to review, not completed), shows which projects a recorded load uses, and hides the project pickers once a load is recorded (ADR-0023).
 - Demo data loads create, mark and link requests three at a time, bringing a full load to about a minute.
 - Panel copy: readable evaluation time in UTC, "Not applicable" for requests with no remaining SLA time, and correct singular and plural counts.
 
 ### Fixed
 
+- Jira's "Allow access" prompt now reaches the user in the panel, on the demo data page and from Rovo actions instead of an error message, and a missing or inaccessible Jira Service Management shows a plain message instead of an error.
 - Resuming a partly loaded demo uses the projects recorded for that load, and only the administrator who started it can finish it; other administrators can still remove it.
 - Removing demo data after an interrupted load first settles items whose creation was interrupted, so none are left behind unreported, and a demo organization that already exists is reused instead of duplicated.
 - A delete refused by Jira permissions is reported as "found, not deleted" instead of being treated as already gone.

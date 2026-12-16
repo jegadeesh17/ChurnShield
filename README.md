@@ -6,20 +6,26 @@ ChurnShield is an Atlassian Forge app for Jira and Jira Service Management (JSM)
 
 Built for Atlassian Codegeist 2026, category Apps for Business Teams, with the Best Agents (Rovo) bonus in view.
 
+## The demo story
+
+The demo data page loads one sample bug with priority Low and eight customer requests, none linked to it. Opened as it is, the bug's panel says "No linked customer requests": Jira says Low and nothing shows that anyone is affected. In Rovo chat, the agent finds the five requests that describe the same sign-in problem. You confirm the links, reload the panel, and it shows 5 open requests, 4 customer organizations and 1 request with no organization, impact level **Critical**, a **Priority mismatch** warning, and the working behind the verdict: "Why Critical: 5 open requests × 1 + 4 organizations × 2 = 13 (Critical is 12 or more)." The Jira priority stays Low; a person decides what to do.
+
 ## Features
 
-- **Customer impact panel** on every Jira work item: open linked requests, breached and near-breach SLAs, distinct customer organizations, the nearest SLA breach, and a **Priority mismatch** warning. The score is a pure function with fixed rules, with no AI and no randomness, so the same evidence always gives the same verdict.
-- **Find hidden matches**: the Rovo agent searches open service requests that are not linked to the bug and explains each match in one line.
+- **Customer impact panel** on every Jira work item: open linked requests, breached and near-breach SLAs, distinct customer organizations, the nearest SLA breach, and a **Priority mismatch** warning. The score is a pure function with fixed rules, with no AI and no randomness, so the same evidence always gives the same verdict, and a "Why <level>" line under the level lists the terms that add up to the score. Requests whose SLA you cannot see are counted and labelled "SLA not visible to you".
+- **Find hidden matches**: the Rovo agent searches open service requests that are not linked to the bug and explains each match in one line. It usually proposes the five demo requests and may also list similar requests that already exist on your site.
 - **Confirmed linking**: nothing is linked until you name the request keys and confirm in Rovo's review card. Links are ordinary Jira links, made as you.
 - **Customer-safe draft**: the agent drafts an update from six whitelisted bug fields only (summary, status, status category, resolution, fix versions, last update). ChurnShield never posts or sends it, and never changes the bug's priority.
-- **Demo data page**: loads and removes a sample bug, 13 customer requests and 4 demo organizations in one click, so the whole story can be tried in about 10 minutes.
+- **Demo data page**: loads and removes a sample bug (priority Low), 5 matching customer requests, 3 unrelated requests and 4 demo organizations in one click (1–2 minutes to load, about 1 minute to remove). It links nothing, so you link the matches yourself and the whole story can be tried in about 10 minutes.
 - **Runs on Atlassian**: no external network calls, no outside AI service, no Forge LLMs. Every Atlassian call runs as the signed-in user, so Jira's permissions apply.
 
 ## Install
 
 Install link: INSTALL_LINK_PENDING
 
-You need a Jira Cloud site with Jira Service Management and Rovo, where you are a site administrator. Step-by-step instructions with the values to expect are in [docs/TESTING.md](docs/TESTING.md).
+Demo data page direct link: GET_STARTED_URL_PENDING (also reachable through Jira settings > Marketplace apps > Manage apps > Connected apps > ChurnShield > ... > Get Started)
+
+You need a Jira Cloud site with Jira Service Management and Rovo, where you are a site administrator and your account has access to Jira Service Management. The testing guide's step 0 explains how to add it on the Free plan. Step-by-step instructions with the values to expect are in [docs/TESTING.md](docs/TESTING.md).
 
 ## Run the tests
 
