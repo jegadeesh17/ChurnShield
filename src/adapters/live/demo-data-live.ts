@@ -7,6 +7,7 @@ import type {
   DemoDataPort,
   IssueTypeRef,
   OrganizationRef,
+  PriorityRef,
   SeedEvidence,
   SeedMarkers,
 } from '../../ports/demo-data';
@@ -186,23 +187,22 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     }
   }
 
-  async findPriority(names: readonly string[]): Promise<string | null> {
+  async findPriority(names: readonly string[], fallbackIds: readonly string[]): Promise<PriorityRef | null> {
     const response = await request(route`/rest/api/3/priority`);
-    const siteNames = (await readJson(response) as unknown[])
-      .map((p) => asString(asObject(p).name))
-      .filter((n): n is string => n !== null);
-    for (const wanted of names) {
-      const found = siteNames.find((n) => n.toLowerCase() === wanted.toLowerCase());
-      if (found !== undefined) return found;
-    }
-    return null;
-  }
-
-  async findPriorityId(name: string): Promise<string | null> {
-    const response = await request(route`/rest/api/3/priority`);
+    const site: PriorityRef[] = [];
     for (const entry of (await readJson(response)) as unknown[]) {
       const priority = asObject(entry);
-      if (asString(priority.name)?.toLowerCase() === name.toLowerCase()) return asId(priority.id);
+      const id = asId(priority.id);
+      const name = asString(priority.name);
+      if (id !== null && name !== null) site.push({ id, name });
+    }
+    for (const wanted of names) {
+      const found = site.find((p) => p.name.toLowerCase() === wanted.toLowerCase());
+      if (found !== undefined) return found;
+    }
+    for (const id of fallbackIds) {
+      const found = site.find((p) => p.id === id);
+      if (found !== undefined) return found;
     }
     return null;
   }
@@ -219,13 +219,13 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
       description: adf(input.description),
     };
     let response;
-    if (input.priorityName === null) {
+    if (input.priority === null) {
       response = await request(route`/rest/api/3/issue`, post({ fields }));
     } else {
       try {
         response = await request(
           route`/rest/api/3/issue`,
-          post({ fields: { ...fields, priority: { name: input.priorityName } } }),
+          post({ fields: { ...fields, priority: { id: input.priority.id } } }),
         );
       } catch (error) {
         // A project whose create screen has no Priority field rejects it; create the bug without one.

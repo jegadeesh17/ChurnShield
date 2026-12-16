@@ -28,7 +28,7 @@ export function runDemoDataContract(
       issueTypeId: '10001',
       summary: 'Seeded bug',
       description: 'Demo data created by ChurnShield.',
-      priorityName: 'Low',
+      priority: { id: '4', name: 'Low' },
     });
   const newRequest = (port: Port, summary = 'Seeded request') =>
     port.createRequest({
@@ -61,10 +61,18 @@ export function runDemoDataContract(
       expect(await port.findBugIssueType('SUP')).toBeNull();
     });
 
-    test(['findPriority'], 'findPriority returns the first listed priority that exists, as the site spells it', async () => {
+    test(['findPriority'], 'findPriority returns the first listed priority that exists, as the site spells it, with its id', async () => {
       const port = fresh();
-      expect(await port.findPriority(['nonexistent', 'low', 'Lowest'])).toBe('Low');
-      expect(await port.findPriority(['nonexistent'])).toBeNull();
+      expect(await port.findPriority(['nonexistent', 'low', 'Lowest'], [])).toEqual({ id: '4', name: 'Low' });
+      expect(await port.findPriority(['nonexistent'], [])).toBeNull();
+    });
+
+    test(['findPriority'], 'AC-73: findPriority falls back to the first listed id the site has, and a name match wins over an id', async () => {
+      const port = fresh();
+      expect(await port.findPriority(['nonexistent'], ['4', '5'])).toEqual({ id: '4', name: 'Low' });
+      expect(await port.findPriority(['nonexistent'], ['99', '5'])).toEqual({ id: '5', name: 'Lowest' });
+      expect(await port.findPriority(['Lowest'], ['4'])).toEqual({ id: '5', name: 'Lowest' });
+      expect(await port.findPriority(['nonexistent'], ['99'])).toBeNull();
     });
 
     test(['createBug'], 'createBug returns a key in the engineering project and the bug can be read back', async () => {
@@ -74,22 +82,14 @@ export function runDemoDataContract(
       expect((await port.getBug(key)).priorityName).toBe('Low');
     });
 
-    test(['findPriorityId'], 'findPriorityId returns the id of a priority by name, case-insensitively, and null for an unknown name', async () => {
-      const port = fresh();
-      const lowId = await port.findPriorityId('low');
-      expect(lowId).toEqual(expect.any(String));
-      expect(await port.findPriorityId('LOW')).toBe(lowId);
-      expect(await port.findPriorityId('nonexistent')).toBeNull();
-    });
-
-    test(['createBug', 'findPriorityId', 'setPriority'], 'setPriority changes the priority of a work item and getBug shows it', async () => {
+    test(['createBug', 'findPriority', 'setPriority'], 'setPriority changes the priority of a work item and getBug shows it', async () => {
       const port = fresh();
       const key = await port.createBug({
-        projectKey: ENG, issueTypeId: '10001', summary: 'Seeded bug', description: 'text', priorityName: 'High',
+        projectKey: ENG, issueTypeId: '10001', summary: 'Seeded bug', description: 'text', priority: { id: '2', name: 'High' },
       });
-      const lowId = await port.findPriorityId('Low');
-      if (lowId === null) throw new Error('the scenario has no Low priority');
-      await port.setPriority(key, lowId);
+      const low = await port.findPriority(['Low'], []);
+      if (low === null) throw new Error('the scenario has no Low priority');
+      await port.setPriority(key, low.id);
       expect((await port.getBug(key)).priorityName).toBe('Low');
     });
 

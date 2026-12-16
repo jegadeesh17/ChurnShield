@@ -145,6 +145,8 @@ type LoadPhase = keyof typeof SEED_PHASE_MESSAGES;
 class BlockedError extends Error {}
 
 const BUG_PRIORITY_NAMES = ['Low', 'Lowest', 'Minor', 'Trivial'] as const;
+/** Jira's system priorities Low (4) and Lowest (5) keep their ids when a site renames or translates them. */
+const BUG_PRIORITY_FALLBACK_IDS = ['4', '5'] as const;
 /** Shown when the sample bug has no priority at all. */
 const NO_PRIORITY_NAME = 'none';
 const linkItemId = (datasetId: string): string => `link:${datasetId}`;
@@ -385,7 +387,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       if (overBudget()) return { complete: false, count: 0 };
       const issueType = await d.port.findBugIssueType(engineeringProjectKey);
       if (!issueType) throw new BlockedError();
-      const priorityName = await d.port.findPriority(BUG_PRIORITY_NAMES);
+      const priority = await d.port.findPriority(BUG_PRIORITY_NAMES, BUG_PRIORITY_FALLBACK_IDS);
       add(spec.id, 'issue');
       await persist();
       const key = await d.port.createBug({
@@ -393,7 +395,7 @@ export function createSeeder(d: SeederDeps): Seeder {
         issueTypeId: issueType.id,
         summary: spec.summary,
         description: spec.description,
-        priorityName,
+        priority,
       });
       move(spec.id, 'created', { key });
       await persist();
@@ -403,8 +405,9 @@ export function createSeeder(d: SeederDeps): Seeder {
 
     /** Reads the sample bug's priority back as the user and records it with its Low-equivalence. */
     async function readBugPriority(bugKey: string): Promise<{ name: string; lowEquivalent: boolean }> {
-      const name = (await d.port.getBug(bugKey)).priorityName ?? NO_PRIORITY_NAME;
-      return { name, lowEquivalent: levelForPriority(name) === 'Low' };
+      const bug = await d.port.getBug(bugKey);
+      const name = bug.priorityName ?? NO_PRIORITY_NAME;
+      return { name, lowEquivalent: levelForPriority(bug.priorityName, bug.priorityId) === 'Low' };
     }
 
     /**
@@ -419,11 +422,10 @@ export function createSeeder(d: SeederDeps): Seeder {
         editTried = true;
         ledger = { ...ledger, bugPriority: { ...seen, editTried }, updatedAtMs: d.clock() };
         await persist();
-        const lowName = await d.port.findPriority(BUG_PRIORITY_NAMES);
-        const lowId = lowName === null ? null : await d.port.findPriorityId(lowName);
-        if (lowId !== null) {
+        const low = await d.port.findPriority(BUG_PRIORITY_NAMES, BUG_PRIORITY_FALLBACK_IDS);
+        if (low !== null) {
           try {
-            await d.port.setPriority(bugKey, lowId);
+            await d.port.setPriority(bugKey, low.id);
           } catch (error) {
             rethrowIfNeedsAuthentication(error);
             if (!(error instanceof ApiError || error instanceof NotVisibleError)) throw error;

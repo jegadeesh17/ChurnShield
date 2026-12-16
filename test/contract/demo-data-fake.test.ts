@@ -44,7 +44,7 @@ describe('in-memory fake demo-data specifics', () => {
   it('every write is appended to the write log', async () => {
     const fake = make();
     const bug = await fake.createBug({
-      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: null,
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priority: null,
     });
     const key = await request(fake);
     const org = await fake.createOrganization('Org [demo]', '1');
@@ -64,7 +64,7 @@ describe('in-memory fake demo-data specifics', () => {
     fake.ignorePriorityOnCreate = true;
     fake.defaultPriorityName = 'Medium';
     const key = await fake.createBug({
-      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: 'Low',
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priority: { id: '4', name: 'Low' },
     });
     expect((await fake.getBug(key)).priorityName).toBe('Medium');
     fake.rejectPriorityEdit = true;
@@ -76,11 +76,34 @@ describe('in-memory fake demo-data specifics', () => {
   it('setPriority rejects an id the site does not have, and a successful edit is written to the log', async () => {
     const fake = make();
     const key = await fake.createBug({
-      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: 'High',
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priority: { id: '2', name: 'High' },
     });
     await expect(fake.setPriority(key, '99')).rejects.toBeInstanceOf(ApiError);
     await fake.setPriority(key, '4');
     expect(fake.writeLog.filter((w) => w.method === 'setPriority')).toEqual([{ method: 'setPriority', key, priorityId: '4' }]);
+  });
+
+  it('the default priorities carry the real system ids, and findPriority reads a renamed site by id', async () => {
+    const fake = make();
+    expect(fake.priorities).toEqual([
+      { id: '1', name: 'Highest' },
+      { id: '2', name: 'High' },
+      { id: '3', name: 'Medium' },
+      { id: '4', name: 'Low' },
+      { id: '5', name: 'Lowest' },
+    ]);
+    fake.priorities = [{ id: '2', name: 'Hoch' }, { id: '4', name: 'Niedrig' }];
+    expect(await fake.findPriority(['Low', 'Lowest'], ['4', '5'])).toEqual({ id: '4', name: 'Niedrig' });
+    expect(await fake.findPriority(['Low', 'Lowest'], ['5'])).toBeNull();
+  });
+
+  it('createBug with an id the site does not have creates the bug with the default priority', async () => {
+    const fake = make();
+    fake.defaultPriorityName = 'Medium';
+    const key = await fake.createBug({
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priority: { id: '99', name: 'Ghost' },
+    });
+    expect((await fake.getBug(key)).priorityName).toBe('Medium');
   });
 
   it('deleteIssue also removes the links of the deleted issue', async () => {

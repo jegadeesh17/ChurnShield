@@ -428,7 +428,7 @@ describe('a ledger written by the earlier dataset', () => {
     for (const spec of LEGACY_ISSUES) {
       const key =
         spec.kind === 'bug'
-          ? await s.fake.createBug({ projectKey: 'PLAT', issueTypeId: '10', summary: `legacy ${spec.id}`, description: '', priorityName: 'Low' })
+          ? await s.fake.createBug({ projectKey: 'PLAT', issueTypeId: '10', summary: `legacy ${spec.id}`, description: '', priority: { id: '4', name: 'Low' } })
           : await s.fake.createRequest({ serviceDeskId: '1', requestTypeId: '1', summary: `legacy ${spec.id}`, description: '' });
       const organizationId = spec.organization ? orgIds.get(spec.organization) : undefined;
       await s.fake.setSeedMarkers(key, { seedId, itemId: spec.id, ...(organizationId ? { organizationId } : {}) });

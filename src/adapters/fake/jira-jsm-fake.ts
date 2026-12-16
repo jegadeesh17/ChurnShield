@@ -16,6 +16,7 @@ import type {
   DemoDataPort,
   IssueTypeRef,
   OrganizationRef,
+  PriorityRef,
   SeedEvidence,
   SeedMarkers,
 } from '../../ports/demo-data';
@@ -38,7 +39,7 @@ export interface FakeIssue {
   statusName?: string;
   statusCategory?: StatusCategory;
   priorityName?: string | null;
-  /** Priority id as Jira returns it. When left out it is the 1-based position of the priority name in `priorities`, or null. */
+  /** Priority id as Jira returns it. When left out it is the id of the priority called `priorityName` in `priorities`, or null. */
   priorityId?: string | null;
   reporterDisplayName?: string | null;
   reporterAccountId?: string | null;
@@ -77,7 +78,14 @@ const words = (text: string): string[] => text.toLowerCase().match(WORD) ?? [];
 
 export const FAKE_ACCOUNT_ID = 'fixture-account-1';
 export const DEMO_LABEL = 'churnshield-demo';
-const DEFAULT_PRIORITIES = ['Highest', 'High', 'Medium', 'Low', 'Lowest'];
+/** Jira's five system priorities with their real ids. */
+const DEFAULT_PRIORITIES: PriorityRef[] = [
+  { id: '1', name: 'Highest' },
+  { id: '2', name: 'High' },
+  { id: '3', name: 'Medium' },
+  { id: '4', name: 'Low' },
+  { id: '5', name: 'Lowest' },
+];
 export interface FakeOrganization extends OrganizationRef {
   userCount: number;
 }
@@ -96,7 +104,8 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   asAdmin = true;
   /** The current user's account ID, recorded as the reporter of created issues. */
   accountId = FAKE_ACCOUNT_ID;
-  priorities: string[] = [...DEFAULT_PRIORITIES];
+  /** The priorities the site has, with the ids it gives them. Rename or drop entries to model a translated or trimmed site. */
+  priorities: PriorityRef[] = DEFAULT_PRIORITIES.map((p) => ({ ...p }));
   /** Priority of a bug created without one, or whose priority the site ignores. */
   defaultPriorityName: string | null = null;
   /** When true, createBug ignores the priority it is given, as a project without a Priority field does. */
@@ -304,34 +313,36 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     if (!project || project.type === 'service_desk') return null;
     return { id: '10001', name: 'Bug' };
   }
-  async findPriority(names: readonly string[]): Promise<string | null> {
+  async findPriority(names: readonly string[], fallbackIds: readonly string[]): Promise<PriorityRef | null> {
     this.enter('findPriority');
     for (const name of names) {
-      const found = this.priorities.find((p) => p.toLowerCase() === name.toLowerCase());
-      if (found) return found;
+      const found = this.priorities.find((p) => p.name.toLowerCase() === name.toLowerCase());
+      if (found) return { ...found };
+    }
+    for (const id of fallbackIds) {
+      const found = this.priorities.find((p) => p.id === id);
+      if (found) return { ...found };
     }
     return null;
   }
   private standardPriorityId(name: string | null): string | null {
     if (name === null) return null;
-    const index = this.priorities.findIndex((p) => p.toLowerCase() === name.toLowerCase());
-    return index === -1 ? null : String(index + 1);
-  }
-  /** Priority ids are the 1-based positions in `priorities`, as on a standard site. */
-  async findPriorityId(name: string): Promise<string | null> {
-    this.enter('findPriorityId');
-    const index = this.priorities.findIndex((p) => p.toLowerCase() === name.toLowerCase());
-    return index === -1 ? null : String(index + 1);
+    return this.priorities.find((p) => p.name.toLowerCase() === name.toLowerCase())?.id ?? null;
   }
   async setPriority(key: string, priorityId: string): Promise<void> {
     this.enter('setPriority');
     const issue = this.issues.get(key);
     if (!issue || !this.isVisible(key)) throw new NotVisibleError();
-    const name = this.priorities[Number(priorityId) - 1];
-    if (this.rejectPriorityEdit || name === undefined) throw new ApiError(400);
-    issue.priorityName = name;
+    const found = this.priorities.find((p) => p.id === priorityId);
+    if (this.rejectPriorityEdit || found === undefined) throw new ApiError(400);
+    issue.priorityName = found.name;
     issue.priorityId = priorityId;
     this.writeLog.push({ method: 'setPriority', key, priorityId });
+  }
+  /** The name of the priority sent on create; a project drops an id the site does not have, so the default applies. */
+  private createdPriorityName(priority: PriorityRef | null): string | null {
+    const found = priority === null ? undefined : this.priorities.find((p) => p.id === priority.id);
+    return found?.name ?? this.defaultPriorityName;
   }
   async createBug(input: CreateBugInput): Promise<string> {
     this.enter('createBug');
@@ -343,7 +354,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       projectKey: project.key,
       summary: input.summary,
       description: input.description,
-      priorityName: this.ignorePriorityOnCreate ? this.defaultPriorityName : (input.priorityName ?? this.defaultPriorityName),
+      priorityName: this.ignorePriorityOnCreate ? this.defaultPriorityName : this.createdPriorityName(input.priority),
     });
     this.writeLog.push({ method: 'createBug', key });
     return key;

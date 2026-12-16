@@ -11,7 +11,10 @@ import { MemoryStore } from '../../src/storage/kv';
 const TARGET: SeedTarget = { serviceDeskId: '1', engineeringProjectKey: 'PLAT' };
 const NOW = Date.parse('2026-12-15T10:00:00Z');
 
-function setup(priorities?: string[]) {
+/** Priorities as a site lists them: [id, name] pairs. */
+const site = (...pairs: [string, string][]) => pairs.map(([id, name]) => ({ id, name }));
+
+function setup(priorities?: { id: string; name: string }[]) {
   const fake = new InMemoryJiraJsm({
     projects: [
       { key: 'ITS', name: 'IT Support', type: 'service_desk' as const, serviceDeskId: '1' },
@@ -124,7 +127,7 @@ describe('sample bug priority after load', () => {
   });
 
   it('AC-73: a site without any Low-equivalent priority gets no edit and the warning', async () => {
-    const { fake, store, seeder } = setup(['Highest', 'High', 'Medium']);
+    const { fake, store, seeder } = setup(site(['1', 'Highest'], ['2', 'High'], ['3', 'Medium']));
     fake.defaultPriorityName = 'Medium';
     const progress = await loadAll(seeder);
 
@@ -135,7 +138,7 @@ describe('sample bug priority after load', () => {
   });
 
   it('AC-70: a bug with no priority at all is reported as "none" in the warning', async () => {
-    const { fake, seeder } = setup(['Highest', 'High', 'Medium']);
+    const { fake, seeder } = setup(site(['1', 'Highest'], ['2', 'High'], ['3', 'Medium']));
     const progress = await loadAll(seeder);
 
     expect(calls(fake, 'setPriority')).toBe(0);
@@ -149,7 +152,7 @@ describe('sample bug priority after load', () => {
     fake.rejectPriorityEdit = true;
     fake.defaultPriorityName = 'Medium';
     const bugKey = await fake.createBug({
-      projectKey: 'PLAT', issueTypeId: '10001', summary: 'x', description: 'x', priorityName: 'Low',
+      projectKey: 'PLAT', issueTypeId: '10001', summary: 'x', description: 'x', priority: { id: '4', name: 'Low' },
     });
     // Two issues carry the summary of an interrupted item, so recovery cannot prove which one is ours.
     const summary = DATASET.find((i) => i.id === 'U1')?.summary as string;
@@ -171,7 +174,7 @@ describe('sample bug priority edit safety', () => {
     const { fake, store, seeder } = setup();
     // An unrelated bug exists on the site and must never be touched.
     const other = await fake.createBug({
-      projectKey: 'PLAT', issueTypeId: '10001', summary: 'Someone else', description: 'x', priorityName: 'High',
+      projectKey: 'PLAT', issueTypeId: '10001', summary: 'Someone else', description: 'x', priority: { id: '2', name: 'High' },
     });
     fake.ignorePriorityOnCreate = true;
     fake.defaultPriorityName = 'Medium';
@@ -214,7 +217,7 @@ describe('sample bug priority edit safety', () => {
   it('AC-69: a resumed step with editTried already saved reads back, records the result and does not edit', async () => {
     const { fake, store, seeder } = setup();
     const bugKey = await fake.createBug({
-      projectKey: 'PLAT', issueTypeId: '10001', summary: 'x', description: 'x', priorityName: 'Medium',
+      projectKey: 'PLAT', issueTypeId: '10001', summary: 'x', description: 'x', priority: { id: '3', name: 'Medium' },
     });
     await saveLedger(store, partialLedger(bugKey, { name: 'Medium', lowEquivalent: false, editTried: true }));
     const progress = await loadAll(seeder);
@@ -227,7 +230,7 @@ describe('sample bug priority edit safety', () => {
   it('AC-69: the read-back after an interrupted edit picks up a priority that did land', async () => {
     const { fake, store, seeder } = setup();
     const bugKey = await fake.createBug({
-      projectKey: 'PLAT', issueTypeId: '10001', summary: 'x', description: 'x', priorityName: 'Low',
+      projectKey: 'PLAT', issueTypeId: '10001', summary: 'x', description: 'x', priority: { id: '4', name: 'Low' },
     });
     await saveLedger(store, partialLedger(bugKey, { name: 'Medium', lowEquivalent: false, editTried: true }));
     const progress = await loadAll(seeder);
@@ -256,8 +259,8 @@ describe('sample bug priority edit safety', () => {
     await expect(loadAll(seeder)).rejects.toBe(boom);
   });
 
-  it('the consent error from the edit, the read-back and the lookup passes through unchanged', async () => {
-    for (const method of ['setPriority', 'getBug', 'findPriorityId'] as const) {
+  it('the consent error from the edit and the read-back passes through unchanged', async () => {
+    for (const method of ['setPriority', 'getBug'] as const) {
       const { fake, seeder } = setup();
       fake.ignorePriorityOnCreate = true;
       fake.defaultPriorityName = 'Medium';
@@ -265,6 +268,140 @@ describe('sample bug priority edit safety', () => {
       fake.failNext(method, err);
       await expect(loadAll(seeder)).rejects.toBe(err);
     }
+  });
+
+  it('the consent error from the priority lookup passes through unchanged, before and after the bug is created', async () => {
+    const before = setup();
+    const err = consent();
+    before.fake.failNext('findPriority', err);
+    await expect(loadAll(before.seeder)).rejects.toBe(err);
+    expect(calls(before.fake, 'createBug')).toBe(0);
+
+    // The lookup before the edit is the second one: the first finds the priority for the create.
+    const after = setup();
+    after.fake.ignorePriorityOnCreate = true;
+    after.fake.defaultPriorityName = 'Medium';
+    const original = after.fake.findPriority.bind(after.fake);
+    let lookups = 0;
+    after.fake.findPriority = async (names, ids) => {
+      lookups++;
+      if (lookups === 2) throw err;
+      return original(names, ids);
+    };
+    await expect(loadAll(after.seeder)).rejects.toBe(err);
+    expect(calls(after.fake, 'setPriority')).toBe(0);
+  });
+});
+
+describe('sample bug priority chosen by name, then by system id (AC-73)', () => {
+  const sent = (fake: InMemoryJiraJsm) => {
+    const created = fake.writeLog.find((w) => w.method === 'createBug');
+    return created ? (fake.issues.get(created.key as string)?.priorityName ?? null) : null;
+  };
+
+  it('an English site picks Low by name and sends its id on create', async () => {
+    const { fake, seeder } = setup();
+    const create = vi.spyOn(fake, 'createBug');
+    const progress = await loadAll(seeder);
+
+    expect(create.mock.calls[0][0].priority).toEqual({ id: '4', name: 'Low' });
+    expect(sent(fake)).toBe('Low');
+    expect(calls(fake, 'setPriority')).toBe(0);
+    expect(progress.outcome).toBe('success');
+  });
+
+  it('a site that has only Lowest picks it by name', async () => {
+    const { fake, seeder } = setup(site(['1', 'Highest'], ['2', 'High'], ['3', 'Medium'], ['5', 'Lowest']));
+    const create = vi.spyOn(fake, 'createBug');
+    const progress = await loadAll(seeder);
+
+    expect(create.mock.calls[0][0].priority).toEqual({ id: '5', name: 'Lowest' });
+    expect(progress.status.bugPriority).toEqual({ name: 'Lowest', lowEquivalent: true });
+  });
+
+  it('AC-73: renamed priorities (Niedrig id 4, Hoch id 2) pick id 4, and the read-back counts it as Low with no edit', async () => {
+    const { fake, store, seeder } = setup(
+      site(['1', 'Höchste'], ['2', 'Hoch'], ['3', 'Mittel'], ['4', 'Niedrig'], ['5', 'Niedrigste']),
+    );
+    const create = vi.spyOn(fake, 'createBug');
+    const progress = await loadAll(seeder);
+
+    expect(create.mock.calls[0][0].priority).toEqual({ id: '4', name: 'Niedrig' });
+    expect(calls(fake, 'setPriority')).toBe(0);
+    expect(progress.outcome).toBe('success');
+    expect(progress.message).toBe(SEED_LOADED);
+    expect(progress.status.bugPriority).toEqual({ name: 'Niedrig', lowEquivalent: true });
+    expect((await loadLedger(store))?.bugPriority).toEqual({ name: 'Niedrig', lowEquivalent: true, editTried: false });
+  });
+
+  it('AC-73: a site with id 5 but no id 4 picks id 5', async () => {
+    const { fake, seeder } = setup(site(['1', 'Höchste'], ['2', 'Hoch'], ['3', 'Mittel'], ['5', 'Niedrigste']));
+    const create = vi.spyOn(fake, 'createBug');
+    const progress = await loadAll(seeder);
+
+    expect(create.mock.calls[0][0].priority).toEqual({ id: '5', name: 'Niedrigste' });
+    expect(calls(fake, 'setPriority')).toBe(0);
+    expect(progress.status.bugPriority).toEqual({ name: 'Niedrigste', lowEquivalent: true });
+  });
+
+  it('AC-73: a name match wins over a system id that now means something else', async () => {
+    const { fake, seeder } = setup(site(['1', 'Highest'], ['4', 'Medium'], ['9', 'Minor']));
+    const create = vi.spyOn(fake, 'createBug');
+    await loadAll(seeder);
+
+    expect(create.mock.calls[0][0].priority).toEqual({ id: '9', name: 'Minor' });
+  });
+
+  it('AC-73: a site with neither a name nor id 4 or 5 creates the bug without a priority and applies AC-70', async () => {
+    const { fake, store, seeder } = setup(site(['1', 'Höchste'], ['2', 'Hoch'], ['3', 'Mittel']));
+    fake.defaultPriorityName = 'Mittel';
+    const create = vi.spyOn(fake, 'createBug');
+    const progress = await loadAll(seeder);
+
+    expect(create.mock.calls[0][0].priority).toBeNull();
+    expect(calls(fake, 'setPriority')).toBe(0);
+    expect(progress.outcome).toBe('warning');
+    expect(progress.message).toBe(seedPriorityWarning('Mittel'));
+    expect((await loadLedger(store))?.bugPriority).toEqual({ name: 'Mittel', lowEquivalent: false, editTried: true });
+    expect(progress.status.created.unlinked).toHaveLength(8);
+  });
+
+  it('the edit retry sends the same id the create used', async () => {
+    const { fake, seeder } = setup(
+      site(['1', 'Höchste'], ['2', 'Hoch'], ['3', 'Mittel'], ['4', 'Niedrig'], ['5', 'Niedrigste']),
+    );
+    fake.ignorePriorityOnCreate = true;
+    fake.defaultPriorityName = 'Mittel';
+    const create = vi.spyOn(fake, 'createBug');
+    const progress = await loadAll(seeder);
+
+    expect(create.mock.calls[0][0].priority).toEqual({ id: '4', name: 'Niedrig' });
+    expect(edits(fake)).toHaveLength(1);
+    expect(edits(fake)[0]).toMatchObject({ priorityId: '4' });
+    expect(progress.status.bugPriority).toEqual({ name: 'Niedrig', lowEquivalent: true });
+    expect(progress.outcome).toBe('success');
+  });
+
+  it('the edit retry on a site with only id 5 uses id 5', async () => {
+    const { fake, seeder } = setup(site(['1', 'Höchste'], ['3', 'Mittel'], ['5', 'Niedrigste']));
+    fake.ignorePriorityOnCreate = true;
+    fake.defaultPriorityName = 'Mittel';
+    await loadAll(seeder);
+
+    expect(edits(fake).map((w) => w.priorityId)).toEqual(['5']);
+  });
+
+  it('a site whose id 4 is a custom non-Low priority is warned about after the one edit changes nothing', async () => {
+    const { fake, seeder } = setup(site(['1', 'Highest'], ['3', 'Medium'], ['4', 'Urgent-ish']));
+    fake.ignorePriorityOnCreate = true;
+    fake.defaultPriorityName = 'Medium';
+    fake.rejectPriorityEdit = true;
+    const progress = await loadAll(seeder);
+
+    expect(edits(fake)).toHaveLength(0);
+    expect(calls(fake, 'setPriority')).toBe(1);
+    expect(progress.outcome).toBe('warning');
+    expect(progress.message).toBe(seedPriorityWarning('Medium'));
   });
 });
 
@@ -288,7 +425,7 @@ describe('a ledger written before the priority was recorded', () => {
   it('a partial ledger without bugPriority resumes: the priority is read back and the load completes', async () => {
     const { fake, store, seeder } = setup();
     const bugKey = await fake.createBug({
-      projectKey: 'PLAT', issueTypeId: '10001', summary: 'x', description: 'x', priorityName: 'Low',
+      projectKey: 'PLAT', issueTypeId: '10001', summary: 'x', description: 'x', priority: { id: '4', name: 'Low' },
     });
     await saveLedger(store, partialLedger(bugKey));
     const progress = await loadAll(seeder);
@@ -302,7 +439,7 @@ describe('a ledger written before the priority was recorded', () => {
   it('a partial ledger without bugPriority and a bug that is not Low gets its one edit on resume', async () => {
     const { fake, store, seeder } = setup();
     const bugKey = await fake.createBug({
-      projectKey: 'PLAT', issueTypeId: '10001', summary: 'x', description: 'x', priorityName: 'High',
+      projectKey: 'PLAT', issueTypeId: '10001', summary: 'x', description: 'x', priority: { id: '2', name: 'High' },
     });
     await saveLedger(store, partialLedger(bugKey));
     const progress = await loadAll(seeder);

@@ -11,12 +11,17 @@ export interface IssueTypeRef {
   id: string;
   name: string;
 }
+/** A priority as the site spells it, with the id Jira gives it. */
+export interface PriorityRef {
+  id: string;
+  name: string;
+}
 export interface CreateBugInput {
   projectKey: string;
   issueTypeId: string;
   summary: string;
   description: string;
-  priorityName: string | null; // null = leave the project default
+  priority: PriorityRef | null; // null = leave the project default; sent as { id }
 }
 export interface CreateRequestInput {
   serviceDeskId: string;
@@ -48,10 +53,11 @@ export interface DemoDataPort {
   findRequestType(serviceDeskId: string): Promise<string | null>;
   /** The project's "Bug" issue type, else its first standard type. */
   findBugIssueType(projectKey: string): Promise<IssueTypeRef | null>;
-  /** The first of `names` (case-insensitive) that exists on the site, as the site spells it. */
-  findPriority(names: readonly string[]): Promise<string | null>;
-  /** The id the site gives the priority called `name` (case-insensitive), or null when it has none. */
-  findPriorityId(name: string): Promise<string | null>;
+  /**
+   * The first of `names` (case-insensitive) that exists on the site, as the site spells it; else the first of
+   * `fallbackIds` that exists (a renamed or translated system priority); else null.
+   */
+  findPriority(names: readonly string[], fallbackIds: readonly string[]): Promise<PriorityRef | null>;
   createBug(input: CreateBugInput): Promise<string>;
   /** Sets the priority of a work item the seeder created. Throws ApiError when the project rejects the edit. */
   setPriority(key: string, priorityId: string): Promise<void>;
