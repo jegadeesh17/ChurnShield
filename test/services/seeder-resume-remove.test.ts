@@ -76,7 +76,7 @@ describe('resuming a partial load uses the ledger (AC-36, AC-37)', () => {
     const projects = [...fake.issues.values()].map((i) => i.projectKey);
     expect(projects.filter((p) => p === 'SUP' || p === 'OPS')).toEqual([]);
     expect(projects.filter((p) => p === 'PLAT')).toHaveLength(1);
-    expect(projects.filter((p) => p === 'ITS')).toHaveLength(13);
+    expect(projects.filter((p) => p === 'ITS')).toHaveLength(8);
 
     const removed = await removeAll(seeder);
     expect(removed.message).toBe(SEED_REMOVED);
@@ -92,7 +92,7 @@ describe('resuming a partial load uses the ledger (AC-36, AC-37)', () => {
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
     const progress = await loadAll(seeder, { serviceDeskId: 'nope', engineeringProjectKey: 'NOPE' });
     expect(progress.status.state).toBe('loaded');
-    expect(fake.issues.size).toBe(14);
+    expect(fake.issues.size).toBe(9);
   });
 
   it('still rejects an unknown pick when no load has started', async () => {
@@ -109,7 +109,7 @@ describe('removal after an interrupted load (AC-35, AC-36, AC-37)', () => {
     const { fake, store, seeder } = setup();
     failAfterCreate(fake, 'createRequest', 3);
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
-    expect((await loadLedger(store))?.items.L3?.state).toBe('creating');
+    expect((await loadLedger(store))?.items.U3?.state).toBe('creating');
     expect(fake.issues.size).toBe(1 + 3);
 
     const removed = await removeAll(seeder);
@@ -159,7 +159,7 @@ describe('removal after an interrupted load (AC-35, AC-36, AC-37)', () => {
     const { fake, store, seeder } = setup();
     failAfterCreate(fake, 'createRequest', 2);
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
-    const twin = DATASET.find((i) => i.id === 'L2');
+    const twin = DATASET.find((i) => i.id === 'U2');
     fake.addIssue({
       key: 'ITS-99',
       projectKey: 'ITS',

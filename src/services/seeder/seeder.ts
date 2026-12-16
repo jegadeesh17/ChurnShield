@@ -1,5 +1,5 @@
 import type { DemoDataPort, SeedEvidence } from '../../ports/demo-data';
-import { NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication, type JiraJsmPort, type ServiceDesk } from '../../ports/jira-jsm';
+import { NotVisibleError, rethrowIfNeedsAuthentication, type JiraJsmPort, type ServiceDesk } from '../../ports/jira-jsm';
 import {
   MESSAGES,
   NO_ENGINEERING_PROJECT,
@@ -142,7 +142,6 @@ class BlockedError extends Error {}
 
 const BUG_PRIORITY_NAMES = ['Low', 'Lowest', 'Minor', 'Trivial'] as const;
 const linkItemId = (datasetId: string): string => `link:${datasetId}`;
-const SHAPING_COMMENT = 'Thanks, we are investigating.';
 /** How far before an item's recorded start a recovered issue may have been created (clock and index slack). */
 const RECOVERY_LOOKBACK_MS = 60_000;
 
@@ -450,11 +449,10 @@ export function createSeeder(d: SeederDeps): Seeder {
       });
     }
 
-    /** Best effort: nudges two SLA clocks. A failure is recorded as unresolved and never fails the load. */
+    /** Best effort: moves U5 to "Waiting for customer" so one SLA clock pauses. A failure is recorded and never fails the load. */
     async function shaping(): Promise<PhaseResult> {
       const steps: { id: string; targetId: string; run: (key: string) => Promise<unknown> }[] = [
-        { id: 'shape:comment:L6', targetId: 'L6', run: (key) => d.port.addPublicComment(key, SHAPING_COMMENT) },
-        { id: 'shape:waiting:L4', targetId: 'L4', run: (key) => d.port.moveToWaitingForCustomer(key) },
+        { id: 'shape:waiting:U5', targetId: 'U5', run: (key) => d.port.moveToWaitingForCustomer(key) },
       ];
       let count = 0;
       for (const step of steps) {
@@ -487,13 +485,15 @@ export function createSeeder(d: SeederDeps): Seeder {
       return { complete: true, count };
     }
 
-    /** Reads the seeded bug's impact as the user and stores the SLA states it shows. */
+    /** Reads the five planted requests as the user and stores the SLA states they show. Nothing is linked at load. */
     async function observe(): Promise<PhaseResult> {
-      if (ledger.observedSla || isUnresolved(BUG_ITEM_ID)) return { complete: true, count: 0 };
-      const panel = await createImpactService({ port: d.port, clock: d.clock }).getPanel(keyOf(BUG_ITEM_ID));
-      if (panel.state === 'error') throw new TransientApiError();
-      if (panel.state !== 'ok') return { complete: true, count: 0 };
-      const { impact } = panel;
+      if (ledger.observedSla) return { complete: true, count: 0 };
+      const keys = DATASET.filter((spec) => spec.role === 'planted-match').flatMap((spec) => {
+        const item = ledger.items[spec.id];
+        return item?.key && item.state !== 'unresolved' ? [item.key] : [];
+      });
+      if (keys.length === 0) return { complete: true, count: 0 };
+      const impact = await createImpactService({ port: d.port, clock: d.clock }).observeRequests(keys);
       ledger = {
         ...ledger,
         observedSla: {

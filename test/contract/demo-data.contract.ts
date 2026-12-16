@@ -93,9 +93,9 @@ export function runDemoDataContract(
     test(['createRequest', 'setSeedMarkers', 'readSeedEvidence'], 'setSeedMarkers is read back by readSeedEvidence with reporter, created time and project', async () => {
       const port = fresh();
       const key = await newRequest(port);
-      await port.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'L1' });
+      await port.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1' });
       const evidence = await port.readSeedEvidence(key);
-      expect(evidence.property).toEqual({ seedId: 'seed-1', itemId: 'L1' });
+      expect(evidence.property).toEqual({ seedId: 'seed-1', itemId: 'U1' });
       expect(evidence.reporterAccountId).toEqual(expect.any(String));
       expect(Number.isNaN(Date.parse(evidence.created))).toBe(false);
       expect(evidence.projectKey).toBe('SUP');
@@ -105,7 +105,7 @@ export function runDemoDataContract(
       const port = fresh();
       const org = await port.createOrganization('Acme Analytics [demo]', SERVICE_DESK_ID);
       const key = await newRequest(port);
-      await port.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'L1', organizationId: org.id });
+      await port.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: org.id });
       const [request] = await port.getRequests([key]);
       expect(request.organizations.map((o) => o.id)).toEqual([org.id]);
     });
@@ -118,7 +118,7 @@ export function runDemoDataContract(
       const port = fresh();
       const marked = await newRequest(port, 'Marked');
       await newRequest(port, 'Unmarked');
-      await port.setSeedMarkers(marked, { seedId: 'seed-1', itemId: 'L1' });
+      await port.setSeedMarkers(marked, { seedId: 'seed-1', itemId: 'U1' });
       expect(await port.findBySeedLabel()).toEqual([marked]);
     });
 

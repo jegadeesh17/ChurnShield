@@ -44,8 +44,42 @@ function errorState(bugKey: string, err: unknown): PanelResult {
 
 export function createImpactService(d: { port: JiraJsmPort; clock: () => number }): {
   getPanel(bugKey: string): Promise<PanelResult>;
+  /** Seeder only: the impact of the given requests with no bug, so no guards and no priority comparison. Errors are not mapped. */
+  observeRequests(requestKeys: readonly string[]): Promise<ImpactResult>;
 } {
   const { port, clock } = d;
+
+  /** Reads the requests the user can view, sorted and capped, and their SLAs. A request whose SLA is not viewable is dropped. */
+  async function evaluate(linkedKeys: readonly string[]): Promise<{ requests: ImpactRequest[]; truncated: boolean }> {
+    const visible = (await port.getRequests(linkedKeys))
+      .filter((r) => r.isServiceRequest)
+      .sort((a, b) => keyOrder(a.key, b.key));
+    const truncated = visible.length > MAX_LINKED_REQUESTS;
+    const evaluated = visible.slice(0, MAX_LINKED_REQUESTS);
+
+    const slas = await mapWithConcurrency(evaluated, SLA_CONCURRENCY, async (r): Promise<SlaSnapshot | null> => {
+      if (r.statusCategory === 'done') return { kind: 'none' };
+      try {
+        return await port.getSla(r.key);
+      } catch (err) {
+        if (err instanceof NotVisibleError) return null; // not viewable: excluded everywhere (AC-11)
+        throw err;
+      }
+    });
+
+    const requests: ImpactRequest[] = [];
+    evaluated.forEach((r, i) => {
+      const sla = slas[i];
+      if (sla === null) return;
+      requests.push({ key: r.key, statusCategory: r.statusCategory, sla, organizations: r.organizations });
+    });
+    return { requests, truncated };
+  }
+
+  async function observeRequests(requestKeys: readonly string[]): Promise<ImpactResult> {
+    const { requests } = requestKeys.length === 0 ? { requests: [] } : await evaluate(requestKeys);
+    return computeImpact({ evaluatedAtMs: clock(), bugPriorityName: null, requests });
+  }
 
   async function getPanel(bugKey: string): Promise<PanelResult> {
     try {
@@ -60,28 +94,7 @@ export function createImpactService(d: { port: JiraJsmPort; clock: () => number 
       }
       if (bug.projectType === 'service_desk') return { state: 'not-engineering' };
 
-      const visible = (await port.getRequests(bug.linkedIssueKeys))
-        .filter((r) => r.isServiceRequest)
-        .sort((a, b) => keyOrder(a.key, b.key));
-      const truncated = visible.length > MAX_LINKED_REQUESTS;
-      const evaluated = visible.slice(0, MAX_LINKED_REQUESTS);
-
-      const slas = await mapWithConcurrency(evaluated, SLA_CONCURRENCY, async (r): Promise<SlaSnapshot | null> => {
-        if (r.statusCategory === 'done') return { kind: 'none' };
-        try {
-          return await port.getSla(r.key);
-        } catch (err) {
-          if (err instanceof NotVisibleError) return null; // not viewable: excluded everywhere (AC-11)
-          throw err;
-        }
-      });
-
-      const requests: ImpactRequest[] = [];
-      evaluated.forEach((r, i) => {
-        const sla = slas[i];
-        if (sla === null) return;
-        requests.push({ key: r.key, statusCategory: r.statusCategory, sla, organizations: r.organizations });
-      });
+      const { requests, truncated } = await evaluate(bug.linkedIssueKeys);
 
       const evaluatedAtMs = clock();
       const impact = computeImpact({ evaluatedAtMs, bugPriorityName: bug.priorityName, requests });
@@ -99,5 +112,5 @@ export function createImpactService(d: { port: JiraJsmPort; clock: () => number 
     }
   }
 
-  return { getPanel };
+  return { getPanel, observeRequests };
 }

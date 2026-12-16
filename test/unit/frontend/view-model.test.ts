@@ -123,8 +123,8 @@ describe('panel view model', () => {
   });
 
   it('shows the nearest breach as key and remaining time (AC-31)', () => {
-    const v = okView(ok([req('L1', { sla: { kind: 'running', breachAtMs: NOW + 90 * 60_000 } })]));
-    expect(v.nearestBreachText).toBe('L1 in 1 h 30 m');
+    const v = okView(ok([req('R1', { sla: { kind: 'running', breachAtMs: NOW + 90 * 60_000 } })]));
+    expect(v.nearestBreachText).toBe('R1 in 1 h 30 m');
   });
 
   it('shows No running SLA when nothing is running (AC-31)', () => {
@@ -284,8 +284,8 @@ describe('panel texts', () => {
 
   it('reads "No running SLA" on its own, and labels a real nearest breach', () => {
     expect(okView(ok([req('SUP-1')])).nearestBreachLine).toBe('No running SLA');
-    const v = okView(ok([req('L1', { sla: { kind: 'running', breachAtMs: NOW + 90 * 60_000 } })]));
-    expect(v.nearestBreachLine).toBe('Nearest SLA breach: L1 in 1 h 30 m');
+    const v = okView(ok([req('R1', { sla: { kind: 'running', breachAtMs: NOW + 90 * 60_000 } })]));
+    expect(v.nearestBreachLine).toBe('Nearest SLA breach: R1 in 1 h 30 m');
   });
 
   it('uses the singular "request" for one request in an organization', () => {

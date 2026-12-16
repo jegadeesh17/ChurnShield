@@ -180,15 +180,15 @@ describe('worked example', () => {
   const globex = org('globex', 'Globex Retail [demo]');
   const initech = org('initech', 'Initech Health [demo]');
   const requests = (slas: SlaSnapshot[]): ImpactRequest[] => [
-    req('L1', { sla: slas[0], orgs: [acme] }),
-    req('L2', { sla: slas[1], orgs: [globex] }),
-    req('L3', { sla: slas[2], orgs: [acme] }),
-    req('L4', { sla: slas[3], orgs: [initech] }),
-    req('L5', { sla: slas[4] }),
-    req('L6', { sla: slas[5], orgs: [globex] }),
+    req('R1', { sla: slas[0], orgs: [acme] }),
+    req('R2', { sla: slas[1], orgs: [globex] }),
+    req('R3', { sla: slas[2], orgs: [acme] }),
+    req('R4', { sla: slas[3], orgs: [initech] }),
+    req('R5', { sla: slas[4] }),
+    req('R6', { sla: slas[5], orgs: [globex] }),
   ];
 
-  it('gives score 17, Critical, mismatch, nearest breach L1 in 1 h 30 m', () => {
+  it('gives score 17, Critical, mismatch, nearest breach R1 in 1 h 30 m', () => {
     const r = run(requests([running(1.5 * H), { kind: 'breached' }, running(23 * H), { kind: 'paused' }, none, running(8 * H)]));
     expect(r.score).toBe(17);
     expect(r.level).toBe('Critical');
@@ -200,7 +200,7 @@ describe('worked example', () => {
     expect(r.noSlaCount).toBe(1);
     expect(r.distinctOrganizationCount).toBe(3);
     expect(r.noOrganizationCount).toBe(1);
-    expect(r.nearestBreach).toEqual({ requestKey: 'L1', remainingMs: 1.5 * H });
+    expect(r.nearestBreach).toEqual({ requestKey: 'R1', remainingMs: 1.5 * H });
   });
 
   it('gives score 12, still Critical, with no SLA data', () => {

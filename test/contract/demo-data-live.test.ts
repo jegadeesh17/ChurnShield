@@ -283,7 +283,7 @@ describe('live DemoDataPort runs as the current user (AC-51)', () => {
     const key = await seedRequest(live);
     const org = await live.createOrganization('Acme Analytics [demo]', SERVICE_DESK_ID);
     await live.findOrganizationByName('Acme Analytics [demo]');
-    await live.setSeedMarkers(key, { seedId: 's1', itemId: 'L1', organizationId: org.id });
+    await live.setSeedMarkers(key, { seedId: 's1', itemId: 'U1', organizationId: org.id });
     await live.addPublicComment(key, 'Thanks, we are investigating.');
     await live.moveToWaitingForCustomer(key);
     await live.readSeedEvidence(key);
@@ -407,10 +407,10 @@ describe('writes', () => {
   it('setSeedMarkers adds both labels, the seed property and the numeric organization id', async () => {
     const { live, issues } = makeLive();
     const key = await seedRequest(live);
-    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'L1', organizationId: '7' });
+    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' });
     const issue = issues.get(key);
-    expect(issue?.labels).toEqual(['churnshield-demo', 'churnshield-demo-L1']);
-    expect(issue?.property).toEqual({ seedId: 'seed-1', itemId: 'L1' });
+    expect(issue?.labels).toEqual(['churnshield-demo', 'churnshield-demo-U1']);
+    expect(issue?.property).toEqual({ seedId: 'seed-1', itemId: 'U1' });
     expect(issue?.orgIds).toEqual(['7']);
   });
 
@@ -474,10 +474,10 @@ describe('read-back and deletion', () => {
   it('readSeedEvidence reads the issue fields and the seed property', async () => {
     const { live, calls } = makeLive();
     const key = await seedRequest(live);
-    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'L1' });
+    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1' });
     calls.length = 0;
     expect(await live.readSeedEvidence(key)).toEqual({
-      property: { seedId: 'seed-1', itemId: 'L1' },
+      property: { seedId: 'seed-1', itemId: 'U1' },
       reporterAccountId: 'fixture-account-1',
       created: '2026-12-15T10:00:00.000Z',
       projectKey: 'SUP',
@@ -501,8 +501,8 @@ describe('read-back and deletion', () => {
     const a = await seedRequest(live, 'A');
     const b = await seedRequest(live, 'B');
     await seedRequest(live, 'Unmarked');
-    await live.setSeedMarkers(a, { seedId: 's', itemId: 'L1' });
-    await live.setSeedMarkers(b, { seedId: 's', itemId: 'L2' });
+    await live.setSeedMarkers(a, { seedId: 's', itemId: 'U1' });
+    await live.setSeedMarkers(b, { seedId: 's', itemId: 'U2' });
     calls.length = 0;
     expect(await live.findBySeedLabel()).toEqual([a, b]);
     const searches = calls.filter((c) => c.path === '/rest/api/3/search/jql');

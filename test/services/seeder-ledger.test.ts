@@ -30,30 +30,33 @@ function newLedger(): SeedLedger {
 }
 
 describe('seeder dataset', () => {
-  it('holds the 14 planned items in order', () => {
-    expect(DATASET.map((i) => i.id)).toEqual([
-      'bug', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'U1', 'U2', 'U3', 'U4', 'D1', 'D2', 'D3',
-    ]);
+  it('holds the 9 planned items in order', () => {
+    expect(DATASET.map((i) => i.id)).toEqual(['bug', 'U1', 'U2', 'U3', 'U4', 'U5', 'D1', 'D2', 'D3']);
   });
 
   it('uses the exact summaries, organizations and linked flags from the architecture', () => {
     const row = (id: string) => DATASET.find((i) => i.id === id)!;
     expect(row('bug').summary).toBe('SSO sign-in fails with a redirect loop after session timeout');
     expect(row('bug').kind).toBe('bug');
-    expect(row('L1')).toMatchObject({
-      summary: 'Users stuck in a login redirect loop since this morning',
+    expect(row('U2')).toMatchObject({
+      summary: 'Single sign-on redirects us in circles',
       organization: 'Acme Analytics [demo]',
-      linked: true,
+      linked: false,
     });
-    expect(row('L5')).toMatchObject({ organization: null, linked: true });
+    expect(row('U5')).toMatchObject({
+      summary: 'Session expired and now we cannot sign back in',
+      organization: 'Initech Health [demo]',
+      linked: false,
+    });
+    expect(row('U4')).toMatchObject({ organization: null, linked: false });
     expect(row('U1')).toMatchObject({ organization: 'Umbrella Logistics [demo]', linked: false });
     expect(row('U3').summary).toBe('Getting "too many redirects" when signing in');
     expect(row('D1')).toMatchObject({ organization: 'Initech Health [demo]', linked: false });
     expect(row('D3')).toMatchObject({ organization: null, linked: false });
   });
 
-  it('links exactly L1-L6 and names organizations from a fixed list of four', () => {
-    expect(DATASET.filter((i) => i.linked).map((i) => i.id)).toEqual(['L1', 'L2', 'L3', 'L4', 'L5', 'L6']);
+  it('links nothing and names organizations from a fixed list of four', () => {
+    expect(DATASET.filter((i) => i.linked)).toEqual([]);
     const orgs = new Set(DATASET.map((i) => i.organization).filter((o) => o !== null));
     expect([...orgs].sort()).toEqual([
       'Acme Analytics [demo]',

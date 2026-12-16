@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryJiraJsm } from '../../src/adapters/fake/jira-jsm-fake';
 import { STEP_BUDGET_MS } from '../../src/config';
 import { TransientApiError } from '../../src/ports/jira-jsm';
-import { DATASET, ORGANIZATION_NAMES } from '../../src/services/seeder/dataset';
+import { DATASET, ORGANIZATION_NAMES, type SeedItemSpec } from '../../src/services/seeder/dataset';
 import { hashAccount, loadLedger, saveLedger, type SeedLedger } from '../../src/services/seeder/ledger';
 import { createSeeder, orgItemId, type SeedProgress, type SeedTarget } from '../../src/services/seeder/seeder';
 import { MESSAGES, NO_SERVICE_PROJECT, SEED_BUSY, SEED_REMOVING } from '../../src/shared/messages';
@@ -48,27 +48,25 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('seeder loadStep', () => {
-  it('AC-34: repeated steps create 1 bug, 13 requests, the demo organizations and 6 links, and list their keys', async () => {
+  it('AC-34: repeated steps create 1 bug, 8 requests and the demo organizations, link nothing, and list their keys', async () => {
     const { fake, seeder } = setup();
     const progress = await loadAll(seeder);
 
     expect(progress.done).toBe(true);
     expect(progress.status.state).toBe('loaded');
     expect(countWrites(fake, 'createBug')).toBe(1);
-    expect(countWrites(fake, 'createRequest')).toBe(13);
+    expect(countWrites(fake, 'createRequest')).toBe(8);
     expect(countWrites(fake, 'createOrganization')).toBe(ORGANIZATION_NAMES.length);
-    expect(countWrites(fake, 'createRelatesLink')).toBe(6);
+    expect(countWrites(fake, 'createRelatesLink')).toBe(0);
 
-    const bug = progress.status.created.bug;
-    expect(bug).toBe('PLAT-1');
-    expect(progress.status.created.linked).toHaveLength(6);
-    expect(progress.status.created.unlinked).toHaveLength(7);
+    expect(progress.status.created.bug).toBe('PLAT-1');
+    expect(progress.status.created.linked).toEqual([]);
+    expect(progress.status.created.unlinked).toHaveLength(8);
     expect(progress.status.created.organizations.sort()).toEqual([...ORGANIZATION_NAMES].sort());
-    const linkedToBug = fake.links.filter((l) => l.from === bug).map((l) => l.to).sort();
-    expect(linkedToBug).toEqual([...progress.status.created.linked].sort());
+    expect(fake.links).toEqual([]);
   });
 
-  it('runs the phases in order: organizations, bug, requests, markers, links', async () => {
+  it('runs the phases in order: organizations, bug, requests, markers', async () => {
     const { fake, seeder } = setup();
     await loadAll(seeder);
     const order = fake.writeLog.map((w) => w.method);
@@ -77,7 +75,7 @@ describe('seeder loadStep', () => {
     expect(lastOf('createOrganization')).toBeLessThan(firstOf('createBug'));
     expect(firstOf('createBug')).toBeLessThan(firstOf('createRequest'));
     expect(lastOf('createRequest')).toBeLessThan(firstOf('setSeedMarkers'));
-    expect(lastOf('setSeedMarkers')).toBeLessThan(firstOf('createRelatesLink'));
+    expect(firstOf('createRelatesLink')).toBe(-1);
   });
 
   it('sets labels, the seed property and the organization on every created issue', async () => {
@@ -129,9 +127,9 @@ describe('seeder loadStep', () => {
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
     const ledger = await loadLedger(store);
     expect(ledger?.status).toBe('loading');
-    expect(ledger?.items.L1?.state).toBe('created');
-    expect(ledger?.items.L2?.state).toBe('created');
-    expect(ledger?.items.L3?.state).toBe('creating');
+    expect(ledger?.items.U1?.state).toBe('created');
+    expect(ledger?.items.U2?.state).toBe('created');
+    expect(ledger?.items.U3?.state).toBe('creating');
     expect(await store.get(SEED_LOCK_KEY)).toBeUndefined();
   });
 
@@ -142,25 +140,37 @@ describe('seeder loadStep', () => {
     const progress = await loadAll(seeder);
     expect(progress.status.state).toBe('loaded');
     expect(countWrites(fake, 'createBug')).toBe(1);
-    expect(countWrites(fake, 'createRequest')).toBe(13);
+    expect(countWrites(fake, 'createRequest')).toBe(8);
     expect(countWrites(fake, 'createOrganization')).toBe(4);
-    expect(countWrites(fake, 'createRelatesLink')).toBe(6);
-    expect(fake.issues.size).toBe(14);
+    expect(countWrites(fake, 'createRelatesLink')).toBe(0);
+    expect(fake.issues.size).toBe(9);
   });
 
-  it('links a request only when the bug does not already link it', async () => {
-    const { fake, seeder } = setup();
-    const original = fake.createRelatesLink.bind(fake);
-    let calls = 0;
-    fake.createRelatesLink = async (bug, request) => {
-      await original(bug, request);
-      if (++calls === 1) throw new TransientApiError(); // the link exists but the ledger never heard of it
-    };
-    await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
-    await loadAll(seeder);
-    expect(calls).toBe(6);
-    expect(fake.links).toHaveLength(6);
-    expect(new Set(fake.links.map((l) => l.to)).size).toBe(6);
+  it('the generic link phase links a flagged request only when the bug does not already link it', async () => {
+    const specs = DATASET as SeedItemSpec[];
+    const original = [...specs];
+    ['U1', 'U2', 'U3'].forEach((id) => {
+      const index = specs.findIndex((spec) => spec.id === id);
+      specs[index] = { ...specs[index], linked: true };
+    });
+    try {
+      const { fake, seeder } = setup();
+      const create = fake.createRelatesLink.bind(fake);
+      let calls = 0;
+      fake.createRelatesLink = async (bug, request) => {
+        await create(bug, request);
+        if (++calls === 1) throw new TransientApiError(); // the link exists but the ledger never heard of it
+      };
+      await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
+      await loadAll(seeder);
+      expect(calls).toBe(3);
+      expect(fake.links).toHaveLength(3);
+      expect(new Set(fake.links.map((l) => l.to)).size).toBe(3);
+    } finally {
+      original.forEach((spec, index) => {
+        specs[index] = spec;
+      });
+    }
   });
 
   it('stops starting new operations after the step budget and finishes over several steps', async () => {
@@ -175,8 +185,8 @@ describe('seeder loadStep', () => {
 
     const final = await loadAll(seeder);
     expect(final.status.state).toBe('loaded');
-    expect(countWrites(fake, 'createRequest')).toBe(13);
-    expect(countWrites(fake, 'createRelatesLink')).toBe(6);
+    expect(countWrites(fake, 'createRequest')).toBe(8);
+    expect(countWrites(fake, 'createRelatesLink')).toBe(0);
   });
 
   it('releases the lock at the end of every step', async () => {
@@ -257,7 +267,7 @@ describe('seeder loadStep', () => {
     await loadAll(seeder);
     const events = log.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>);
     const phases = events.filter((e) => e.event === 'seed.phase.done');
-    expect(phases.map((e) => e.count)).toEqual([4, 1, 13, 14, 6]);
+    expect(phases.map((e) => e.count)).toEqual([4, 1, 8, 9]);
     for (const e of phases) expect(Object.keys(e).sort()).toEqual(['count', 'durationMs', 'event']);
     expect(JSON.stringify(events)).not.toMatch(/Acme|Globex|SSO|PLAT-|ITS-/);
   });

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryJiraJsm } from '../../src/adapters/fake/jira-jsm-fake';
 import { TransientApiError } from '../../src/ports/jira-jsm';
-import { DATASET } from '../../src/services/seeder/dataset';
+import { DATASET, type SeedItemSpec } from '../../src/services/seeder/dataset';
 import { loadLedger } from '../../src/services/seeder/ledger';
 import { createSeeder, type SeedProgress, type SeedTarget } from '../../src/services/seeder/seeder';
 import { SEED_LOADED, SEED_LOADED_WITH_UNRESOLVED } from '../../src/shared/messages';
@@ -76,27 +76,62 @@ function expectNoDuplicates(fake: InMemoryJiraJsm): void {
   expect(new Set([...fake.organizations.values()].map((o) => o.name)).size).toBe(fake.organizations.size);
 }
 
+/**
+ * The demo dataset links nothing, so the generic link phase is exercised by flagging some requests as linked for the
+ * duration of `run`. The dataset array is restored afterwards, even when `run` throws.
+ */
+async function withLinkedRequests(ids: string[], run: () => Promise<void>): Promise<void> {
+  const specs = DATASET as SeedItemSpec[];
+  const original = specs.map((spec) => spec);
+  ids.forEach((id) => {
+    const index = specs.findIndex((spec) => spec.id === id);
+    if (index < 0) throw new Error(`no dataset item ${id}`);
+    specs[index] = { ...specs[index], linked: true };
+  });
+  try {
+    await run();
+  } finally {
+    original.forEach((spec, index) => {
+      specs[index] = spec;
+    });
+  }
+}
+
 beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe('seeder concurrency', () => {
-  it('AC-34: creates, marks and links with at most three calls in flight at once', async () => {
+  it('AC-34: creates and marks with at most three calls in flight at once and links nothing', async () => {
     const { fake, seeder } = setup();
     const requests = trackInFlight(fake, 'createRequest');
     const markers = trackInFlight(fake, 'setSeedMarkers');
     const links = trackInFlight(fake, 'createRelatesLink');
     const progress = await loadAll(seeder);
     expect(progress.status.state).toBe('loaded');
-    for (const tracked of [requests, markers, links]) {
+    for (const tracked of [requests, markers]) {
       expect(tracked.peak()).toBeGreaterThan(1);
       expect(tracked.peak()).toBeLessThanOrEqual(3);
     }
-    expect(countWrites(fake, 'createRequest')).toBe(13);
-    expect(countWrites(fake, 'setSeedMarkers')).toBe(14);
-    expect(countWrites(fake, 'createRelatesLink')).toBe(6);
+    expect(links.peak()).toBe(0);
+    expect(countWrites(fake, 'createRequest')).toBe(8);
+    expect(countWrites(fake, 'setSeedMarkers')).toBe(9);
+    expect(countWrites(fake, 'createRelatesLink')).toBe(0);
     expectNoDuplicates(fake);
+  });
+
+  it('the generic link phase still links flagged requests with at most three calls in flight', async () => {
+    await withLinkedRequests(['U1', 'U2', 'U3', 'U4'], async () => {
+      const { fake, seeder } = setup();
+      const links = trackInFlight(fake, 'createRelatesLink');
+      const progress = await loadAll(seeder);
+      expect(progress.status.state).toBe('loaded');
+      expect(links.peak()).toBeGreaterThan(1);
+      expect(links.peak()).toBeLessThanOrEqual(3);
+      expect(fake.links).toHaveLength(4);
+      expectNoDuplicates(fake);
+    });
   });
 
   it('records every concurrent item as creating before its create call returns', async () => {
@@ -129,13 +164,12 @@ describe('seeder concurrency', () => {
     const { fake, seeder } = setup(slowStore);
     trackInFlight(fake, 'createRequest');
     trackInFlight(fake, 'setSeedMarkers');
-    trackInFlight(fake, 'createRelatesLink');
     const progress = await loadAll(seeder);
     const ledger = await loadLedger(inner);
     expect(progress.status.state).toBe('loaded');
     expect(ledger?.status).toBe('loaded');
     for (const spec of DATASET) expect(ledger?.items[spec.id]?.state).toBe('marked');
-    for (const spec of DATASET.filter((i) => i.linked)) expect(ledger?.items[`link:${spec.id}`]?.state).toBe('done');
+    expect(Object.values(ledger?.items ?? {}).filter((i) => i.kind === 'link')).toEqual([]);
     expect(ledger?.observedSla).toBeDefined();
   });
 
@@ -145,7 +179,7 @@ describe('seeder concurrency', () => {
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
     const ledger = await loadLedger(store);
     const creating = Object.entries(ledger?.items ?? {}).filter(([, v]) => v.state === 'creating').map(([id]) => id);
-    expect(creating).toEqual(['L2']);
+    expect(creating).toEqual(['U2']);
     for (const [, item] of Object.entries(ledger?.items ?? {})) {
       if (item.kind === 'issue' && item.state !== 'creating') expect(item.key).toBeDefined();
     }
@@ -154,9 +188,9 @@ describe('seeder concurrency', () => {
     const progress = await loadAll(seeder);
     expect(progress.message).toBe(SEED_LOADED);
     expect(progress.status.state).toBe('loaded');
-    expect(countWrites(fake, 'createRequest')).toBe(13);
-    expect(fake.issues.size).toBe(14);
-    expect(fake.links).toHaveLength(6);
+    expect(countWrites(fake, 'createRequest')).toBe(8);
+    expect(fake.issues.size).toBe(9);
+    expect(fake.links).toHaveLength(0);
     expectNoDuplicates(fake);
   });
 
@@ -166,13 +200,13 @@ describe('seeder concurrency', () => {
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
     const progress = await loadAll(seeder);
     const ledger = await loadLedger(store);
-    expect(ledger?.items.L1?.state).toBe('marked');
-    expect(ledger?.items.L3?.state).toBe('unresolved');
-    expect(ledger?.items.L3?.key).toBeUndefined();
+    expect(ledger?.items.U1?.state).toBe('marked');
+    expect(ledger?.items.U3?.state).toBe('unresolved');
+    expect(ledger?.items.U3?.key).toBeUndefined();
     expect(progress.message).toBe(SEED_LOADED_WITH_UNRESOLVED);
-    expect(countWrites(fake, 'createRequest')).toBe(12);
-    expect(fake.issues.size).toBe(13);
-    expect(fake.links).toHaveLength(5);
+    expect(countWrites(fake, 'createRequest')).toBe(7);
+    expect(fake.issues.size).toBe(8);
+    expect(fake.links).toHaveLength(0);
     expect(fake.writeLog.some((w) => w.method === 'deleteIssue')).toBe(false);
     expectNoDuplicates(fake);
   });
@@ -192,24 +226,26 @@ describe('seeder concurrency', () => {
     expect(states).toContain('marked');
     const progress = await loadAll(seeder);
     expect(progress.status.state).toBe('loaded');
-    expect(fake.seedProperties.size).toBe(14);
-    expect(fake.links).toHaveLength(6);
+    expect(fake.seedProperties.size).toBe(9);
+    expect(fake.links).toHaveLength(0);
     expectNoDuplicates(fake);
   });
 
   it('AC-37: a link that lands but fails among concurrent links is not created twice', async () => {
-    const { fake, seeder } = setup();
-    const original = fake.createRelatesLink.bind(fake);
-    let calls = 0;
-    fake.createRelatesLink = async (bug, request) => {
-      await tick(5);
-      await original(bug, request);
-      if (++calls === 2) throw new TransientApiError();
-    };
-    await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
-    const progress = await loadAll(seeder);
-    expect(progress.status.state).toBe('loaded');
-    expect(fake.links).toHaveLength(6);
-    expectNoDuplicates(fake);
+    await withLinkedRequests(['U1', 'U2', 'U3', 'U4'], async () => {
+      const { fake, seeder } = setup();
+      const original = fake.createRelatesLink.bind(fake);
+      let calls = 0;
+      fake.createRelatesLink = async (bug, request) => {
+        await tick(5);
+        await original(bug, request);
+        if (++calls === 2) throw new TransientApiError();
+      };
+      await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
+      const progress = await loadAll(seeder);
+      expect(progress.status.state).toBe('loaded');
+      expect(fake.links).toHaveLength(4);
+      expectNoDuplicates(fake);
+    });
   });
 });

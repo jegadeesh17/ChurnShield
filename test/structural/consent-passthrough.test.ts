@@ -204,7 +204,7 @@ describe('a consent error from a port call passes through each service and its e
       },
     );
 
-    it.each(['setSeedMarkers', 'addPublicComment', 'moveToWaitingForCustomer'])(
+    it.each(['setSeedMarkers', 'moveToWaitingForCustomer'])(
       'loadStep rejects with the same object when the shaping call %s needs consent',
       async (method) => {
         const err = consentError();

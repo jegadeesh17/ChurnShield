@@ -1,7 +1,7 @@
 /** The fictitious demo story. Every name, organization and text here is invented. */
 export const DESCRIPTION_SUFFIX = '(Demo data created by ChurnShield.)';
 
-export type SeedItemRole = 'bug' | 'linked' | 'planted-match' | 'distractor' | 'injection-distractor';
+export type SeedItemRole = 'bug' | 'planted-match' | 'distractor' | 'injection-distractor';
 
 export interface SeedItemSpec {
   id: string;
@@ -44,42 +44,6 @@ export const DATASET: readonly SeedItemSpec[] = [
     null, false,
   ),
   item(
-    'L1', 'request', 'linked',
-    'Users stuck in a login redirect loop since this morning',
-    'Several people on our team cannot get into the product today. The sign-in page sends them to our identity provider and straight back again. We have tried two browsers with the same result.',
-    'Acme Analytics [demo]', true,
-  ),
-  item(
-    'L2', 'request', 'linked',
-    'SSO login keeps bouncing back to the sign-in page',
-    'After we enter our company credentials the page reloads and asks us to sign in again. This started after a long meeting where the tab stayed open. Nobody in our office can work around it.',
-    'Globex Retail [demo]', true,
-  ),
-  item(
-    'L3', 'request', 'linked',
-    'Okta sign-in not working for our whole team',
-    'Our whole team uses Okta to sign in and none of us can reach the product. The browser flips between two addresses and never finishes loading. Please tell us whether this is a known problem.',
-    'Acme Analytics [demo]', true,
-  ),
-  item(
-    'L4', 'request', 'linked',
-    'Session expired and now we cannot sign back in',
-    'My session expired while I was away from my desk. Since then every attempt to sign in ends on the same page again. I need access before our review this afternoon.',
-    'Initech Health [demo]', true,
-  ),
-  item(
-    'L5', 'request', 'linked',
-    'Login page refreshes endlessly in Chrome',
-    'The login page reloads over and over in Chrome and I never see a password prompt. A colleague reports the same behaviour on her laptop. We would like to know when this will be fixed.',
-    null, true,
-  ),
-  item(
-    'L6', 'request', 'linked',
-    'SAML authentication error after being idle',
-    'We get a SAML authentication error whenever someone returns to the product after being idle for a while. Signing out and in again does not help. The error disappears only for a few minutes after a cache clear.',
-    'Globex Retail [demo]', true,
-  ),
-  item(
     'U1', 'request', 'planted-match',
     'Our staff are locked out after their session times out',
     'Our support staff are locked out once their session times out during the day. They end up on a blank page that sends them back to log in. This affects the whole shift and we cannot serve our own customers.',
@@ -102,6 +66,12 @@ export const DATASET: readonly SeedItemSpec[] = [
     "Can't access the portal after being idle, sign-in just reloads",
     "I can't open the portal after leaving it idle for an hour. The sign-in page just reloads each time I submit my details. Other tools I use with the same account work fine.",
     null, false,
+  ),
+  item(
+    'U5', 'request', 'planted-match',
+    'Session expired and now we cannot sign back in',
+    'My session expired while I was away from my desk. Since then every attempt to sign in ends on the same page again. I need access before our review this afternoon.',
+    'Initech Health [demo]', false,
   ),
   item(
     'D1', 'request', 'distractor',

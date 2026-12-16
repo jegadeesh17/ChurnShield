@@ -48,7 +48,7 @@ describe('in-memory fake demo-data specifics', () => {
     });
     const key = await request(fake);
     const org = await fake.createOrganization('Org [demo]', '1');
-    await fake.setSeedMarkers(key, { seedId: 's', itemId: 'L1', organizationId: org.id });
+    await fake.setSeedMarkers(key, { seedId: 's', itemId: 'U1', organizationId: org.id });
     await fake.addPublicComment(key, 'hello');
     await fake.createRelatesLink(bug, key);
     await fake.deleteIssue(key);
