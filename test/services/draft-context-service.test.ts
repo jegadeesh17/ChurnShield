@@ -113,6 +113,80 @@ describe('AC-26: redaction', () => {
     });
   });
 });
+describe('AC-88: linked key cap', () => {
+  const linked = (count: number) => {
+    const issues: FakeIssue[] = [];
+    const links: FakeData['links'] = [];
+    for (let n = 1; n <= count; n++) {
+      issues.push({
+        key: `SUP-${n}`,
+        projectKey: 'SUP',
+        summary: `Request ${n}`,
+        reporterDisplayName: `Reporter${n} Person`,
+        organizations: [{ id: String(n), name: `Org${n} Holdings` }],
+      });
+      links.push({ from: 'ENG-1', to: `SUP-${n}`, type: 'Relates' });
+    }
+    return make({}, issues, links);
+  };
+  const asked = (read: { mock: { calls: unknown[][] } }): string[] => read.mock.calls.flatMap((c) => c[0] as string[]);
+
+  it('reads only the first 200 of 1,000 linked keys, in numeric-aware key order', async () => {
+    const { port, service } = linked(1000);
+    port.links.reverse();
+    const read = vi.spyOn(port, 'getRequests');
+    await service.get({ bugKey: 'ENG-1' });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(asked(read)).toEqual(Array.from({ length: 200 }, (_, i) => `SUP-${i + 1}`));
+  });
+
+  it('collects redaction names from the first 200 keys only', async () => {
+    const { port, service } = linked(201);
+    port.issues.set('ENG-1', {
+      ...port.issues.get('ENG-1')!,
+      summary: 'Org200 Holdings and Org201 Holdings and Reporter200 Person and Reporter201 Person',
+    });
+    const out = await service.get({ bugKey: 'ENG-1' });
+    expect(out).toMatchObject({ summary: '[redacted] and Org201 Holdings and [redacted] and Reporter201 Person' });
+  });
+
+  it('with exactly 200 linked keys every name is redacted', async () => {
+    const { port, service } = linked(200);
+    port.issues.set('ENG-1', { ...port.issues.get('ENG-1')!, summary: 'Org200 Holdings' });
+    expect(await service.get({ bugKey: 'ENG-1' })).toMatchObject({ summary: '[redacted]' });
+  });
+
+  it('reads a repeated linked key once and reads nothing for a bug with no links', async () => {
+    const { port, service } = make({}, [{ key: 'SUP-1', projectKey: 'SUP', summary: 'x' }]);
+    const read = vi.spyOn(port, 'getRequests');
+    await service.get({ bugKey: 'ENG-1' });
+    expect(read).not.toHaveBeenCalled();
+    vi.spyOn(port, 'getBug').mockResolvedValue({
+      key: 'ENG-1',
+      summary: 'x',
+      priorityName: 'Low',
+      priorityId: '4',
+      projectType: 'software',
+      linkedIssueKeys: ['SUP-1', 'SUP-1'],
+    });
+    await service.get({ bugKey: 'ENG-1' });
+    expect(asked(read)).toEqual(['SUP-1']);
+  });
+
+  it('passes the consent error from the request read through unchanged', async () => {
+    const { port, service } = linked(2);
+    const consent = Object.assign(new Error('consent'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+    port.failNext('getRequests', consent);
+    await expect(service.get({ bugKey: 'ENG-1' })).rejects.toBe(consent);
+  });
+
+  it('maps a failed request read to a fixed message', async () => {
+    const { port, service } = linked(2);
+    port.failNext('getRequests', new TransientApiError('secret body'));
+    expect(await service.get({ bugKey: 'ENG-1' })).toEqual({ error: messageFor('transient') });
+  });
+});
+
 describe('guards', () => {
   it('AC-28: returns only a fixed error for a bug the user cannot view', async () => {
     const { port, service } = make({ invisibleKeys: ['ENG-1'] });

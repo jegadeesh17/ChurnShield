@@ -108,6 +108,23 @@ function jiraWithWrites(options: MockOptions = {}) {
     return issue;
   };
 
+  const issueBodyOf = (issue: MockIssue): unknown => {
+    const project = projects.find((x) => x.key === issue.projectKey);
+    return {
+      key: issue.key,
+      fields: {
+        summary: issue.summary,
+        priority: issue.priority ? { name: issue.priority } : null,
+        project: { ...issueSeedEvidence.fields.project, key: issue.projectKey, projectTypeKey: project?.projectTypeKey },
+        issuelinks: [],
+        status: { name: 'Open', statusCategory: { key: 'new' } },
+        reporter: issueSeedEvidence.fields.reporter,
+        created: issue.created,
+        [ORG_FIELD]: issue.orgIds.map((id) => ({ id, name: orgs.get(id) ?? '' })),
+      },
+    };
+  };
+
   const handler = async (path: Route, init: Init = {}): Promise<Response> => {
     const url = new URL(path.value, 'https://example.atlassian.net');
     const method = init.method ?? 'GET';
@@ -170,20 +187,11 @@ function jiraWithWrites(options: MockOptions = {}) {
         if (sent.fields?.[ORG_FIELD]) issue.orgIds = (sent.fields[ORG_FIELD] as number[]).map(String);
         return noContent();
       }
-      const project = projects.find((x) => x.key === issue.projectKey);
-      return json({
-        key: issue.key,
-        fields: {
-          summary: issue.summary,
-          priority: issue.priority ? { name: issue.priority } : null,
-          project: { ...issueSeedEvidence.fields.project, key: issue.projectKey, projectTypeKey: project?.projectTypeKey },
-          issuelinks: [],
-          status: { name: 'Open', statusCategory: { key: 'new' } },
-          reporter: issueSeedEvidence.fields.reporter,
-          created: issue.created,
-          [ORG_FIELD]: issue.orgIds.map((id) => ({ id, name: orgs.get(id) ?? '' })),
-        },
-      });
+      return json(issueBodyOf(issue));
+    }
+    if (p === '/rest/api/3/issue/bulkfetch' && method === 'POST') {
+      const keys = (body as { issueIdsOrKeys: string[] }).issueIdsOrKeys;
+      return json({ issues: keys.flatMap((key) => (issues.has(key) ? [issueBodyOf(issues.get(key)!)] : [])), issueErrors: [] });
     }
     const propertyMatch = /^\/rest\/api\/3\/issue\/([A-Z0-9_]+-\d+)\/properties\/churnshield-seed$/.exec(p);
     if (propertyMatch && method === 'GET') {

@@ -3,6 +3,7 @@ import { ApiError, NotVisibleError, TransientApiError, rethrowIfNeedsAuthenticat
 import type { StatusCategory } from '../ports/types';
 import { logEvent, type ErrorCode } from '../shared/log';
 import { messageFor } from '../shared/messages';
+import { capLinkedKeys } from './impact-service';
 
 export interface DraftContext {
   summary: string;
@@ -42,7 +43,8 @@ export function createDraftContextService(d: { port: JiraJsmPort }): {
       if (bug.projectType === 'service_desk') return fail('not-engineering');
       const fields = await port.getDraftFields(bugKey);
       // Linked requests are read only to collect names to redact. Nothing else from them is kept.
-      const views = bug.linkedIssueKeys.length > 0 ? await port.getRequests(bug.linkedIssueKeys) : [];
+      const { keys: linkedKeys } = capLinkedKeys(bug.linkedIssueKeys);
+      const views = linkedKeys.length > 0 ? await port.getRequests(linkedKeys) : [];
       const names: string[] = [];
       for (const view of views) {
         if (view.reporterDisplayName) names.push(view.reporterDisplayName);

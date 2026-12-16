@@ -222,7 +222,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   async getRequests(keys: readonly string[]): Promise<RequestView[]> {
     this.enter('getRequests');
     const out: RequestView[] = [];
-    for (const key of keys) {
+    for (const key of new Set(keys)) {
       const issue = this.issues.get(key);
       if (!issue || !this.isVisible(key)) continue;
       out.push({

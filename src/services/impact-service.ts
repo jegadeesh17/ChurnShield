@@ -1,5 +1,5 @@
 import { computeImpact, type ImpactRequest, type ImpactResult } from '../domain/impact';
-import { MAX_LINKED_REQUESTS, SLA_CONCURRENCY } from '../config';
+import { MAX_LINKED_KEYS, MAX_LINKED_REQUESTS, SLA_CONCURRENCY } from '../config';
 import { ApiError, NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication, type JiraJsmPort } from '../ports/jira-jsm';
 import type { SlaSnapshot } from '../ports/types';
 import { mapWithConcurrency } from '../shared/concurrency';
@@ -20,7 +20,8 @@ export type PanelResult =
       truncated: boolean;
     };
 
-function keyOrder(a: string, b: string): number {
+/** Orders issue keys by project key, then by issue number (ABC-2 before ABC-10). */
+export function keyOrder(a: string, b: string): number {
   const pa = /^(.*)-(\d+)$/.exec(a);
   const pb = /^(.*)-(\d+)$/.exec(b);
   if (pa && pb) {
@@ -28,6 +29,12 @@ function keyOrder(a: string, b: string): number {
     return Number(pa[2]) - Number(pb[2]);
   }
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** The first MAX_LINKED_KEYS distinct keys in key order, and whether any were left out. */
+export function capLinkedKeys(keys: readonly string[]): { keys: string[]; truncated: boolean } {
+  const sorted = [...new Set(keys)].sort(keyOrder);
+  return { keys: sorted.slice(0, MAX_LINKED_KEYS), truncated: sorted.length > MAX_LINKED_KEYS };
 }
 
 function errorState(bugKey: string, err: unknown): PanelResult {
@@ -49,12 +56,13 @@ export function createImpactService(d: { port: JiraJsmPort; clock: () => number 
 } {
   const { port, clock } = d;
 
-  /** Reads the requests the user can view, sorted and capped, and their SLAs. A request whose SLA is not viewable stays, with an unavailable SLA (ADR-0027). */
+  /** Reads the requests the user can view among the first linked keys, sorted and capped, and their SLAs. A request whose SLA is not viewable stays, with an unavailable SLA (ADR-0027). */
   async function evaluate(linkedKeys: readonly string[]): Promise<{ requests: ImpactRequest[]; truncated: boolean }> {
-    const visible = (await port.getRequests(linkedKeys))
+    const capped = capLinkedKeys(linkedKeys);
+    const visible = (await port.getRequests(capped.keys))
       .filter((r) => r.isServiceRequest)
       .sort((a, b) => keyOrder(a.key, b.key));
-    const truncated = visible.length > MAX_LINKED_REQUESTS;
+    const truncated = capped.truncated || visible.length > MAX_LINKED_REQUESTS;
     const evaluated = visible.slice(0, MAX_LINKED_REQUESTS);
 
     const slas = await mapWithConcurrency(evaluated, SLA_CONCURRENCY, async (r): Promise<SlaSnapshot> => {

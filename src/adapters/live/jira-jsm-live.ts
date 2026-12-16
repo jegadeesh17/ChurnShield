@@ -1,8 +1,6 @@
 import { route } from '@forge/api';
-import { SLA_CONCURRENCY } from '../../config';
 import { adfToPlainText } from '../../domain/text';
-import { mapWithConcurrency } from '../../shared/concurrency';
-import { NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication } from '../../ports/errors';
+import { TransientApiError, rethrowIfNeedsAuthentication } from '../../ports/errors';
 import type {
   BugView,
   CandidateView,
@@ -22,6 +20,7 @@ const SERVICE_DESK_LIMIT = 25;
 const SERVICE_DESK_PAGE_SIZE = 50;
 const SERVICE_DESK_MAX_PAGES = 10;
 const SEARCH_MAX_RESULTS = 100;
+const BULK_FETCH_MAX_KEYS = 100;
 const DRAFT_FIELDS = 'summary,status,resolution,fixVersions,updated';
 
 interface OrgFieldCache {
@@ -151,30 +150,35 @@ export class LiveJiraJsm implements JiraJsmPort {
     const unique = [...new Set(keys)];
     if (unique.length === 0) return [];
     const orgFieldId = await this.getOrganizationsFieldId();
-    const fieldList = ['status', 'project', 'reporter', ...(orgFieldId ? [orgFieldId] : [])].join(',');
-    // Bulk fetch does not report unknown keys (spike S10), so each key is read on its own.
-    const views = await mapWithConcurrency(unique, SLA_CONCURRENCY, async (key) => {
-      try {
-        const response = await request(route`/rest/api/3/issue/${key}?fields=${fieldList}`);
-        const body = asObject(await readJson(response));
-        const fields = asObject(body.fields);
+    const fieldList = ['status', 'project', 'reporter', ...(orgFieldId ? [orgFieldId] : [])];
+    // One bulk call per 100 keys, one after another. Keys the user cannot view, keys that no longer
+    // exist and keys listed in issueErrors are absent from `issues`, so they are left out. A moved
+    // key comes back under its new key.
+    const views: RequestView[] = [];
+    for (let from = 0; from < unique.length; from += BULK_FETCH_MAX_KEYS) {
+      const response = await request(route`/rest/api/3/issue/bulkfetch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ issueIdsOrKeys: unique.slice(from, from + BULK_FETCH_MAX_KEYS), fields: fieldList }),
+      });
+      const body = asObject(await readJson(response));
+      for (const entry of asArray(body.issues).map(asObject)) {
+        const key = asString(entry.key);
+        if (key === null) continue;
+        const fields = asObject(entry.fields);
         const project = asObject(fields.project);
         const status = asObject(fields.status);
-        const view: RequestView = {
-          key: asString(body.key) ?? key,
+        views.push({
+          key,
           projectKey: asString(project.key) ?? '',
           isServiceRequest: project.projectTypeKey === 'service_desk',
           statusCategory: toStatusCategory(asObject(status.statusCategory).key),
           organizations: orgFieldId ? toOrganizations(fields[orgFieldId]) : [],
           reporterDisplayName: asString(asObject(fields.reporter).displayName),
-        };
-        return view;
-      } catch (error) {
-        if (error instanceof NotVisibleError) return null;
-        throw error;
+        });
       }
-    });
-    return views.filter((view): view is RequestView => view !== null);
+    }
+    return views;
   }
 
   async getSla(requestKey: string): Promise<SlaSnapshot> {

@@ -54,6 +54,11 @@ export function runJiraJsmContract(
       expect(reqs.map((r) => r.key)).toEqual(['SUP-1']);
     });
 
+    t('getRequests', 'getRequests returns a repeated key once', async () => {
+      const reqs = await makePort('three-linked').getRequests(['SUP-1', 'SUP-1', 'SUP-2']);
+      expect(reqs.map((r) => r.key)).toEqual(['SUP-1', 'SUP-2']);
+    });
+
     t('getRequests', 'getRequests reports resolved requests with the done status category (AC-5)', async () => {
       const reqs = await makePort('resolved-request').getRequests(['SUP-1', 'SUP-2']);
       expect(reqs.find((r) => r.key === 'SUP-2')?.statusCategory).toBe('done');

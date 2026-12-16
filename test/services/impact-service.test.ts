@@ -245,6 +245,96 @@ describe('cap', () => {
   });
 });
 
+describe('AC-88: linked key cap', () => {
+  const withLinks = (keys: string[]) => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    data.issues = data.issues.filter((i) => i.projectKey === 'ENG');
+    data.links = keys.map((to) => ({ from: BUG_KEY, to, type: 'Relates' }));
+    for (const key of keys) data.issues.push({ key, projectKey: 'SUP', summary: `Request ${key}` });
+    const built = make(data);
+    const read = vi.spyOn(built.port, 'getRequests');
+    return { ...built, read };
+  };
+  const supKeys = (n: number) => Array.from({ length: n }, (_, i) => `SUP-${i + 1}`);
+  const asked = (read: { mock: { calls: unknown[][] } }): string[] => read.mock.calls.flatMap((c) => c[0] as string[]);
+
+  it('reads only the first 200 of 1,000 linked keys in numeric-aware key order and sets truncated', async () => {
+    const keys = supKeys(1000).reverse(); // port returns them in no particular order
+    const { service, read } = withLinks(keys);
+    const r = await ok(service);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(asked(read)).toEqual(supKeys(200));
+    expect(asked(read).slice(0, 10)).toEqual(['SUP-1', 'SUP-2', 'SUP-3', 'SUP-4', 'SUP-5', 'SUP-6', 'SUP-7', 'SUP-8', 'SUP-9', 'SUP-10']);
+    expect(r.truncated).toBe(true);
+    expect(r.impact.openCount).toBe(50); // the 50 visible-request cap still applies after the key cap
+  });
+
+  it('exactly 200 linked keys of which at most 50 are requests are not truncated', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    data.issues = data.issues.filter((i) => i.projectKey === 'ENG');
+    data.links = [];
+    for (let n = 1; n <= 200; n++) {
+      const key = n <= 50 ? `SUP-${n}` : `ENG-${n + 100}`;
+      data.issues.push({ key, projectKey: n <= 50 ? 'SUP' : 'ENG', summary: key });
+      data.links.push({ from: BUG_KEY, to: key, type: 'Relates' });
+    }
+    const { port, service } = make(data);
+    const read = vi.spyOn(port, 'getRequests');
+    const r = await ok(service);
+    expect(asked(read)).toHaveLength(200);
+    expect(r.truncated).toBe(false);
+    expect(r.impact.openCount).toBe(50);
+  });
+
+  it('201 linked keys are truncated and the last key in order is left out', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    data.issues = data.issues.filter((i) => i.projectKey === 'ENG');
+    data.links = [];
+    for (let n = 1; n <= 201; n++) {
+      const key = `ENG-${n + 100}`;
+      data.issues.push({ key, projectKey: 'ENG', summary: key });
+      data.links.push({ from: BUG_KEY, to: key, type: 'Relates' });
+    }
+    const { port, service } = make(data);
+    const read = vi.spyOn(port, 'getRequests');
+    const r = await ok(service);
+    expect(asked(read)).toHaveLength(200);
+    expect(asked(read)).not.toContain('ENG-301');
+    expect(r.truncated).toBe(true);
+    expect(r.impact.openCount).toBe(0);
+  });
+
+  it('sorts across projects by project key, then issue number', async () => {
+    const { service, read } = withLinks(['SUP-10', 'SUP-2', 'SUP-1']);
+    await ok(service);
+    expect(asked(read)).toEqual(['SUP-1', 'SUP-2', 'SUP-10']);
+  });
+
+  it('counts a duplicated linked key once', async () => {
+    const data = structuredClone(SCENARIOS['three-linked']);
+    const { port, service } = make(data);
+    vi.spyOn(port, 'getBug').mockResolvedValue({
+      key: BUG_KEY,
+      summary: 'x',
+      priorityName: 'Low',
+      priorityId: '4',
+      projectType: 'software',
+      linkedIssueKeys: ['SUP-1', 'SUP-1', 'SUP-2', 'SUP-1'],
+    });
+    const read = vi.spyOn(port, 'getRequests');
+    const r = await ok(service);
+    expect(asked(read)).toEqual(['SUP-1', 'SUP-2']);
+    expect(r.impact.openCount).toBe(2);
+    expect(r.truncated).toBe(false);
+  });
+
+  it('AC-11: a linked request the user cannot view stays excluded', async () => {
+    const data = structuredClone(SCENARIOS['invisible-request']);
+    const r = await ok(make(data).service);
+    expect(r.impact.openCount).toBe(1);
+  });
+});
+
 describe('errors are all-or-nothing (AC-44)', () => {
   it.each([
     ['getJsmStatus', new TransientApiError()],

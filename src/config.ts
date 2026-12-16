@@ -2,6 +2,8 @@
 
 export { NEAR_BREACH_THRESHOLD_MS } from './domain/impact';
 export const MAX_LINKED_REQUESTS = 50;
+/** At most this many linked keys, taken in key order, are read for one bug. Jira limits a work item to 1,000 links from 2027-01-11. */
+export const MAX_LINKED_KEYS = 200;
 export const SLA_CONCURRENCY = 5;
 export const CANDIDATE_LIMIT = 20;
 export const CANDIDATE_WINDOW_DAYS = 90;
