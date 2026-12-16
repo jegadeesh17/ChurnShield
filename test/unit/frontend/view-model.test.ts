@@ -215,9 +215,39 @@ describe('panel view model', () => {
     expect(Object.keys(v)).not.toContain('impactLevel');
   });
 
-  it('adds a note when only the first 50 linked requests were evaluated', () => {
-    expect(okView(ok([req('SUP-1')], 'Low', true)).truncatedNote).toBe('Only the first 50 linked requests were evaluated.');
+  it('adds a note when linked items were left out (AC-88)', () => {
+    expect(okView(ok([req('SUP-1')], 'Low', true)).truncatedNote).toBe(
+      'Some linked items are not included: the figures cover at most 50 customer requests among the first 200 linked work items.',
+    );
     expect(okView(ok([req('SUP-1')], 'Low', false)).truncatedNote).toBeNull();
+  });
+
+  it('has no SLA-not-visible line when every SLA is visible (AC-74)', () => {
+    expect(okView(ok([req('SUP-1'), req('SUP-2', { sla: { kind: 'breached' } })])).unavailableSlaText).toBeNull();
+  });
+
+  it('says "1 request" for one request whose SLA is not visible (AC-74)', () => {
+    const v = okView(ok([req('SUP-1', { sla: { kind: 'unavailable' } }), req('SUP-2')]));
+    expect(v.unavailableSlaText).toBe('SLA not visible to you: 1 request (no SLA points counted).');
+  });
+
+  it('says "N requests" for several requests whose SLA is not visible (AC-74)', () => {
+    const v = okView(
+      ok([
+        req('SUP-1', { sla: { kind: 'unavailable' } }),
+        req('SUP-2', { sla: { kind: 'unavailable' } }),
+        req('SUP-3', { sla: { kind: 'unavailable' } }),
+        req('SUP-4', { sla: { kind: 'breached' } }),
+      ]),
+    );
+    expect(v.unavailableSlaText).toBe('SLA not visible to you: 3 requests (no SLA points counted).');
+    expect(v.breachedText).toBe('1');
+    expect(v.nearBreachText).toBe('0');
+  });
+
+  it('labels a request whose SLA is not visible and gives it no remaining time (AC-11)', () => {
+    const v = okView(ok([req('SUP-1', { sla: { kind: 'unavailable' } })]));
+    expect(v.rows[0]).toMatchObject({ key: 'SUP-1', slaLabel: 'SLA not visible to you', remainingText: 'Not applicable' });
   });
 
   it('is pure: the same result gives the same view', () => {

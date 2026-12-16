@@ -9,15 +9,32 @@ import {
   type SlaSnapshot,
 } from '../../../src/domain/impact';
 import { ImpactSummary } from '../../../src/frontend/components/ImpactSummary';
+import { RequestTable } from '../../../src/frontend/components/RequestTable';
 import { explainImpact, toPanelViewModel } from '../../../src/frontend/view-model';
 import type { PanelResult } from '../../../src/services/impact-service';
-import { mount, textOf, textsOf } from './forge-ui-stub';
+import { byTag, mount, textOf, textsOf } from './forge-ui-stub';
 
 vi.mock('@forge/react', async () => {
   const stub = (await import('./forge-ui-stub')).forgeReactStub;
   const React = await import('react');
   return {
     ...stub,
+    DynamicTable: ({
+      rows,
+    }: {
+      rows: { key: string; cells: { key: string; content: React.ReactNode }[] }[];
+    }) =>
+      React.createElement(
+        'table',
+        null,
+        rows.map((r) =>
+          React.createElement(
+            'row',
+            { key: r.key },
+            r.cells.map((c) => React.createElement('cell', { key: c.key, name: c.key }, c.content)),
+          ),
+        ),
+      ),
     Lozenge: ({ children, ...props }: { children?: React.ReactNode } & Record<string, unknown>) =>
       React.createElement('lozenge', props, children),
   };
@@ -46,13 +63,14 @@ const okResult = (
   requests: ImpactRequest[],
   priority: string | null = 'Low',
   priorityId: string | null = null,
+  truncated = false,
 ): PanelResult => ({
   state: 'ok',
   bugKey: 'ENG-1',
   priorityName: priority,
   impact: impactOf(requests, priority, priorityId),
   evaluatedAt: new Date(NOW).toISOString(),
-  truncated: false,
+  truncated,
 });
 
 /** Five open requests across four organizations, no SLA points: the demo bug once its matches are linked. */
@@ -113,6 +131,7 @@ function generateInput(rand: () => number): { requests: ImpactRequest[]; priorit
       { kind: 'running', breachAtMs: NOW - H },
       { kind: 'running', breachAtMs: NOW + 2 * H },
       { kind: 'running', breachAtMs: NOW + 30 * H },
+      { kind: 'unavailable' },
     ]);
     const orgCount = Math.floor(rand() * 4);
     const organizations = Array.from({ length: orgCount }, () => org(Math.floor(rand() * 7)));
@@ -132,9 +151,11 @@ describe('explainImpact: the terms add up to the score (AC-62, RC-04)', () => {
     const rand = seeded(20261216);
     const levelsSeen = new Set<string>();
     let withExplanation = 0;
+    let withHiddenSla = 0;
     for (let n = 0; n < 300; n++) {
       const { requests, priority } = generateInput(rand);
       const impact = impactOf(requests, priority);
+      if (impact.unavailableSlaCount > 0) withHiddenSla++;
       const { why } = explainImpact(impact, priority);
       if (impact.level === 'None') {
         expect(why).toBeNull();
@@ -155,8 +176,11 @@ describe('explainImpact: the terms add up to the score (AC-62, RC-04)', () => {
       expect(byNoun(/^breached/)).toBe(impact.breachedCount);
       expect(byNoun(/^near-breach/)).toBe(impact.nearBreachCount);
       expect(byNoun(/^organization/)).toBe(impact.distinctOrganizationCount);
+      // a hidden SLA earns no points, so it never appears as a term
+      expect(why).not.toMatch(/not visible|unavailable/);
     }
     expect(withExplanation).toBeGreaterThan(150);
+    expect(withHiddenSla).toBeGreaterThan(50);
     // the table reaches every level that has an explanation, so each range wording is exercised
     expect([...levelsSeen].sort()).toEqual(['Critical', 'High', 'Low', 'Medium']);
   });
@@ -441,5 +465,93 @@ describe('ImpactSummary renders the explanation under the level lozenge (AC-62, 
     const full = textOf(r.root);
     expect(full).toContain('Why Critical:');
     expect(full).not.toContain('suggests');
+  });
+});
+
+describe('requests whose SLA the viewer cannot see (AC-11, AC-62, AC-74)', () => {
+  const hidden = (key: string, extra: Partial<ImpactRequest> = {}) =>
+    req(key, { sla: { kind: 'unavailable' }, ...extra });
+
+  const view = (r: PanelResult) => {
+    const v = toPanelViewModel(r);
+    if (v.kind !== 'ok') throw new Error('expected ok view');
+    return v;
+  };
+
+  it('keeps the terms adding up to the score when some SLAs are hidden', () => {
+    const impact = impactOf([
+      hidden('SUP-1', { organizations: [org(1)] }),
+      hidden('SUP-2'),
+      req('SUP-3', { sla: { kind: 'breached' }, organizations: [org(2)] }),
+    ]);
+    expect(impact.unavailableSlaCount).toBe(2);
+    // 3 open + 1 breached x 3 + 2 organizations x 2 = 10; the hidden SLAs add nothing
+    expect(explainImpact(impact, 'Low').why).toBe(
+      'Why High: 3 open requests × 1 + 1 breached SLA × 3 + 2 organizations × 2 = 10 (High is 8 to 11).',
+    );
+  });
+
+  it('shows no SLA-not-visible line when the count is 0', async () => {
+    const r = await mount(React.createElement(ImpactSummary, { vm: view(okResult(demoRequests())) }));
+    expect(textOf(r.root)).not.toContain('SLA not visible');
+  });
+
+  it('shows "1 request" directly under the breached and near-breach counts when the count is 1', async () => {
+    const r = await mount(
+      React.createElement(ImpactSummary, { vm: view(okResult([hidden('SUP-1'), req('SUP-2')])) }),
+    );
+    const texts = textsOf(r);
+    const line = 'SLA not visible to you: 1 request (no SLA points counted).';
+    expect(texts).toContain(line);
+    const at = texts.indexOf(line);
+    expect(texts[at - 2]).toBe('Breached: 0');
+    expect(texts[at - 1]).toBe('Near breach: 0');
+    expect(texts[at + 1]).toBe('Resolved linked requests: 0');
+  });
+
+  it('shows "3 requests" when the count is 3', async () => {
+    const r = await mount(
+      React.createElement(ImpactSummary, {
+        vm: view(okResult([hidden('SUP-1'), hidden('SUP-2'), hidden('SUP-3'), req('SUP-4')])),
+      }),
+    );
+    expect(textsOf(r)).toContain('SLA not visible to you: 3 requests (no SLA points counted).');
+  });
+
+  it('renders the table label in a neutral lozenge with no remaining time', async () => {
+    const vm = view(okResult([hidden('SUP-1'), req('SUP-2', { sla: { kind: 'breached' } })]));
+    const r = await mount(React.createElement(RequestTable, { rows: vm.rows }));
+    const rows = byTag(r, 'row');
+    const hiddenRow = rows.find((row) => textOf(row).startsWith('SUP-1'));
+    expect(hiddenRow).toBeDefined();
+    const lozenge = hiddenRow!.findAll((n) => n.type === 'lozenge')[0];
+    expect(textOf(lozenge)).toBe('SLA not visible to you');
+    expect(lozenge.props.appearance).toBe('default');
+    const remaining = hiddenRow!.findAll((n) => n.type === 'cell' && n.props.name === 'remaining')[0];
+    expect(textOf(remaining)).toBe('Not applicable');
+    expect(textOf(remaining)).not.toMatch(/\d/);
+    // the visible breached request keeps its own appearance
+    const breachedRow = rows.find((row) => textOf(row).startsWith('SUP-2'))!;
+    expect(breachedRow.findAll((n) => n.type === 'lozenge')[0].props.appearance).toBe('removed');
+  });
+});
+
+describe('ImpactSummary shows the truncation note only when items were left out (AC-88)', () => {
+  const note =
+    'Some linked items are not included: the figures cover at most 50 customer requests among the first 200 linked work items.';
+  const view = (truncated: boolean) => {
+    const v = toPanelViewModel(okResult(demoRequests(), 'Low', null, truncated));
+    if (v.kind !== 'ok') throw new Error('expected ok view');
+    return v;
+  };
+
+  it('shows the note when truncated is true', async () => {
+    const r = await mount(React.createElement(ImpactSummary, { vm: view(true) }));
+    expect(textsOf(r)).toContain(note);
+  });
+
+  it('hides the note when truncated is false', async () => {
+    const r = await mount(React.createElement(ImpactSummary, { vm: view(false) }));
+    expect(textOf(r.root)).not.toContain('Some linked items are not included');
   });
 });

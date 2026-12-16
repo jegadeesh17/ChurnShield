@@ -2,7 +2,7 @@ import { LEVEL_MIN_SCORE, SCORE_WEIGHTS } from '../domain/impact';
 import type { ImpactResult } from '../domain/impact';
 import type { PanelResult } from '../services/impact-service';
 import { REQUIRES_JSM, messageFor } from '../shared/messages';
-import { MAX_LINKED_REQUESTS } from '../config';
+import { MAX_LINKED_KEYS, MAX_LINKED_REQUESTS } from '../config';
 
 export const VIEWER_NOTICE = 'Figures are based on customer requests you can view.';
 export const MISMATCH_TEXT = 'Priority mismatch';
@@ -28,6 +28,8 @@ export type PanelViewModel =
       resolvedCountText: string;
       breachedText: string;
       nearBreachText: string;
+      /** "SLA not visible to you: N requests (no SLA points counted)."; null when N is 0. */
+      unavailableSlaText: string | null;
       priorityText: string;
       impactLevel: string;
       empty: { title: string; detail: string | null } | null;
@@ -68,6 +70,15 @@ export function formatEvaluatedAt(iso: string): string {
   const time = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
   return `Evaluated at ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${time}\u00a0UTC`;
 }
+
+/** AC-74: how many open requests have an SLA the viewer cannot read; nothing to say at 0. */
+function unavailableSlaLine(count: number): string | null {
+  if (count === 0) return null;
+  return `SLA not visible to you: ${count} ${count === 1 ? 'request' : 'requests'} (no SLA points counted).`;
+}
+
+/** AC-88: the figures cover at most MAX_LINKED_REQUESTS requests among the first MAX_LINKED_KEYS linked work items. */
+export const TRUNCATED_NOTE = `Some linked items are not included: the figures cover at most ${MAX_LINKED_REQUESTS} customer requests among the first ${MAX_LINKED_KEYS} linked work items.`;
 
 /** AC-45 and AC-46: what to say instead of figures when no open request is linked. */
 function emptyState(openCount: number, resolvedCount: number): { title: string; detail: string | null } | null {
@@ -141,6 +152,7 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
         resolvedCountText: String(i.resolvedCount),
         breachedText: String(i.breachedCount),
         nearBreachText: String(i.nearBreachCount),
+        unavailableSlaText: unavailableSlaLine(i.unavailableSlaCount),
         priorityText: result.priorityName ?? 'No priority',
         impactLevel: i.level,
         empty: emptyState(i.openCount, i.resolvedCount),
@@ -166,9 +178,7 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
           remainingText: r.remainingMs === null ? NOT_APPLICABLE : formatDuration(r.remainingMs),
           organizationsText: r.organizationNames.length > 0 ? r.organizationNames.join(', ') : NO_ORGANIZATION,
         })),
-        truncatedNote: result.truncated
-          ? `Only the first ${MAX_LINKED_REQUESTS} linked requests were evaluated.`
-          : null,
+        truncatedNote: result.truncated ? TRUNCATED_NOTE : null,
       };
     }
   }

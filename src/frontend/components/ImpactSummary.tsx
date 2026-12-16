@@ -34,6 +34,7 @@ export const ImpactSummary = ({ vm }: { vm: OkViewModel }) => (
     <Text>{`Open linked requests: ${vm.openCountText}`}</Text>
     <Text>{`Breached: ${vm.breachedText}`}</Text>
     <Text>{`Near breach: ${vm.nearBreachText}`}</Text>
+    {vm.unavailableSlaText ? <Text>{vm.unavailableSlaText}</Text> : null}
     <Text>{`Resolved linked requests: ${vm.resolvedCountText}`}</Text>
     <Text>{`Jira priority: ${vm.priorityText}`}</Text>
     <Text>{vm.nearestBreachLine}</Text>
