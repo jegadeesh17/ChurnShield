@@ -470,6 +470,10 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     const org = [...this.organizations.values()].find((o) => o.name === name);
     return org ? { id: org.id, name: org.name } : undefined;
   }
+  async listOrganizations(): Promise<OrganizationRef[]> {
+    this.enter('listOrganizations');
+    return [...this.organizations.values()].map((o) => ({ id: o.id, name: o.name }));
+  }
   async createOrganization(name: string, serviceDeskId: string): Promise<OrganizationRef> {
     this.enter('createOrganization');
     // Live JSM rejects an organization name that already exists.

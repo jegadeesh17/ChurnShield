@@ -326,6 +326,26 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     return undefined;
   }
 
+  async listOrganizations(): Promise<OrganizationRef[]> {
+    const found: OrganizationRef[] = [];
+    let start = 0;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const response = await request(
+        route`/rest/servicedeskapi/organization?start=${start}&limit=${ORGANIZATION_PAGE_SIZE}`,
+        { headers: JSON_HEADERS },
+      );
+      const body = await readObject(response);
+      const values = asArray(body.values).map(asObject);
+      for (const v of values) {
+        const id = asId(v.id);
+        if (id !== null && typeof v.name === 'string') found.push({ id, name: v.name });
+      }
+      if (body.isLastPage !== false || values.length === 0) break;
+      start += values.length;
+    }
+    return found;
+  }
+
   async createOrganization(name: string, serviceDeskId: string): Promise<OrganizationRef> {
     const response = await request(route`/rest/servicedeskapi/organization`, post({ name }));
     const id = asId((await readObject(response)).id);

@@ -474,6 +474,20 @@ describe('reads', () => {
     });
     expect(await live.findOrganizationByName('Missing')).toBeUndefined();
   });
+
+  it('listOrganizations reads every page and returns each organization with an id and a name', async () => {
+    const { live } = makeLive({
+      organizationPages: [
+        [{ id: '1', name: 'Other' }, { id: '2', name: 'Acme Analytics [demo] 2' }],
+        [{ id: '3', name: 'Acme Analytics [demo]' }],
+      ],
+    });
+    expect(await live.listOrganizations()).toEqual([
+      { id: '1', name: 'Other' },
+      { id: '2', name: 'Acme Analytics [demo] 2' },
+      { id: '3', name: 'Acme Analytics [demo]' },
+    ]);
+  });
 });
 
 describe('writes', () => {

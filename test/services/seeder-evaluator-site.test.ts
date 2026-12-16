@@ -1,12 +1,13 @@
 import { NEEDS_AUTHENTICATION_ERR } from '@forge/api/out/api/errors';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryJiraJsm } from '../../src/adapters/fake/jira-jsm-fake';
-import { TransientApiError } from '../../src/ports/jira-jsm';
+import { NotVisibleError, TransientApiError } from '../../src/ports/jira-jsm';
 import { DATASET, ORGANIZATION_NAMES } from '../../src/services/seeder/dataset';
 import { loadLedger } from '../../src/services/seeder/ledger';
 import { createSeeder, orgItemId, type SeedProgress, type SeedTarget } from '../../src/services/seeder/seeder';
 import {
   NO_REQUEST_TYPE,
+  SEED_NOTHING_TO_REMOVE,
   SEED_NOTHING_TO_REMOVE_FOUND,
   SEED_REMOVED,
   SEED_REMOVED_WITH_SKIPPED,
@@ -146,6 +147,66 @@ describe('AC-81: a demo organization the app did not record creating', () => {
     expect(removed.status.foundNotDeleted).toEqual([name]);
     expect(fake.organizations.has(existing.id)).toBe(true);
     expect(fake.writeLog).toHaveLength(0);
+  });
+
+  it('AC-81: a Remove with no ledger lists the organizations once for all the dataset names', async () => {
+    const { fake, seeder } = setup();
+    await fake.createOrganization(ORGANIZATION_NAMES[0], '1');
+    await fake.createOrganization(ORGANIZATION_NAMES[2], '1');
+    fake.callLog.length = 0;
+
+    const removed = await removeAll(seeder);
+
+    expect(fake.callLog.filter((c) => c === 'listOrganizations')).toHaveLength(1);
+    expect(fake.callLog).not.toContain('findOrganizationByName');
+    expect(removed.status.foundNotDeleted).toEqual([ORGANIZATION_NAMES[0], ORGANIZATION_NAMES[2]].sort());
+  });
+
+  it('AC-81: a Remove with no ledger ignores organizations that are not in the dataset', async () => {
+    const { fake, seeder } = setup();
+    await fake.createOrganization('Someone Else [demo]', '1');
+
+    const removed = await removeAll(seeder);
+
+    expect(removed.outcome).toBe('success');
+    expect(removed.message).toBe(SEED_NOTHING_TO_REMOVE);
+    expect(removed.status.foundNotDeleted).toBeUndefined();
+  });
+
+  it('AC-81: a Remove with no ledger finishes with "nothing to remove" when the organization list is not visible (403 or 404)', async () => {
+    const { fake, seeder } = setup();
+    fake.failNext('listOrganizations', new NotVisibleError());
+
+    const removed = await removeAll(seeder);
+
+    expect(removed.done).toBe(true);
+    expect(removed.outcome).toBe('success');
+    expect(removed.message).toBe(SEED_NOTHING_TO_REMOVE);
+    expect(removed.status.foundNotDeleted).toBeUndefined();
+  });
+
+  it('AC-81: a hidden organization list does not hide labelled issues that are found', async () => {
+    const { fake, seeder } = setup();
+    fake.addIssue({ key: 'ITS-70', projectKey: 'ITS', summary: 'Labelled by someone', reporterAccountId: 'acct-1' });
+    fake.labels.set('ITS-70', new Set(['churnshield-demo']));
+    fake.failNext('listOrganizations', new NotVisibleError());
+
+    const removed = await removeAll(seeder);
+
+    expect(removed.message).toBe(SEED_NOTHING_TO_REMOVE_FOUND);
+    expect(removed.status.foundNotDeleted).toEqual(['ITS-70']);
+  });
+
+  it('a Remove with no ledger still fails on a transient error and on the consent error while listing organizations', async () => {
+    const transient = setup();
+    transient.fake.failNext('listOrganizations', new TransientApiError());
+    await expect(removeAll(transient.seeder)).rejects.toBeInstanceOf(TransientApiError);
+
+    const consent = setup();
+    const error = consentError();
+    consent.fake.failNext('listOrganizations', error);
+    await expect(removeAll(consent.seeder)).rejects.toBe(error);
+    expect(consent.fake.organizations.size).toBe(0);
   });
 
   it('a Remove with no ledger and no demo organization reports nothing found', async () => {

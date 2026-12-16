@@ -187,6 +187,18 @@ export function runDemoDataContract(
       expect(await port.findOrganizationByName('Globex Retail [demo]')).toBeUndefined();
     });
 
+    test(['listOrganizations', 'createOrganization', 'deleteOrganization'], 'listOrganizations returns every organization with its id and name', async () => {
+      const port = fresh();
+      expect(await port.listOrganizations()).toEqual([]);
+      const first = await port.createOrganization('Globex Retail [demo]', SERVICE_DESK_ID);
+      const second = await port.createOrganization('Initech [demo]', SERVICE_DESK_ID);
+      const listed = await port.listOrganizations();
+      expect(listed).toHaveLength(2);
+      expect(listed).toEqual(expect.arrayContaining([first, second]));
+      await port.deleteOrganization(first.id);
+      expect(await port.listOrganizations()).toEqual([second]);
+    });
+
     test(['createRequest', 'addPublicComment'], 'addPublicComment succeeds on a request and throws NotVisibleError on an unknown key', async () => {
       const port = fresh();
       const key = await newRequest(port);

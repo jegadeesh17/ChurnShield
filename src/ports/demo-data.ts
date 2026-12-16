@@ -82,6 +82,8 @@ export interface DemoDataPort {
     reporter?: 'current-user' | 'any',
   ): Promise<string[]>;
   findOrganizationByName(name: string): Promise<OrganizationRef | undefined>;
+  /** Every organization on the site, read once. Throws NotVisibleError when the list cannot be viewed (403 or 404). */
+  listOrganizations(): Promise<OrganizationRef[]>;
   /** Creates the organization and adds it to the service desk. */
   createOrganization(name: string, serviceDeskId: string): Promise<OrganizationRef>;
   countOrganizationUsers(organizationId: string): Promise<number>;

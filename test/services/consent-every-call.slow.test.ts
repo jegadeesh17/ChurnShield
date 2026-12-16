@@ -44,6 +44,7 @@ const PORT_METHODS: readonly (keyof JiraJsmPort | keyof DemoDataPort)[] = [
   'findBySeedLabel',
   'findBySummary',
   'findOrganizationByName',
+  'listOrganizations',
   'createOrganization',
   'countOrganizationUsers',
   'deleteOrganization',

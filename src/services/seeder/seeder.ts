@@ -1,4 +1,4 @@
-import type { DemoDataPort, SeedEvidence } from '../../ports/demo-data';
+import type { DemoDataPort, OrganizationRef, SeedEvidence } from '../../ports/demo-data';
 import {
   ApiError,
   MarkersRejectedError,
@@ -803,8 +803,16 @@ export function createSeeder(d: SeederDeps): Seeder {
   async function removeWithoutLedger(lists: Lists): Promise<SeedProgress> {
     const found = [...new Set(await d.port.findBySeedLabel())].sort();
     // Without a ledger the app created none of these, so any "[demo]" organization of the dataset is only reported (AC-81).
+    // The site's organizations are listed once. A list the user cannot view is read as "none found", never as an error.
+    let organizations: OrganizationRef[] = [];
+    try {
+      organizations = await d.port.listOrganizations();
+    } catch (err) {
+      if (!(err instanceof NotVisibleError)) throw err;
+    }
+    const present = new Set(organizations.map((o) => o.name));
     for (const name of ORGANIZATION_NAMES) {
-      if (await d.port.findOrganizationByName(name)) found.push(name);
+      if (present.has(name)) found.push(name);
     }
     found.sort();
     return {
