@@ -64,7 +64,7 @@ describe('linkRequests handler', () => {
     const port = makePort({ jsmAvailable: false });
     const out = await runLinkRequests({ bugKey: 'ENG-1', requestKeys: 'SUP-1' }, linkDeps(port));
     expect(out.status).toBe('jsm-missing');
-    expect(out.message).toBe('ChurnShield needs Jira Service Management on this site.');
+    expect(out.message).toBe('ChurnShield needs Jira Service Management, and your account needs access to it.');
     expect(port.writeLog).toEqual([]);
   });
 
@@ -108,7 +108,7 @@ describe('getDraftContext handler', () => {
 
   it('AC-42: reports that Jira Service Management is required', async () => {
     const out = await runGetDraftContext({ bugKey: 'ENG-1' }, draftDeps(makePort({ jsmAvailable: false })));
-    expect(out).toEqual({ error: 'ChurnShield needs Jira Service Management on this site.' });
+    expect(out).toEqual({ error: 'ChurnShield needs Jira Service Management, and your account needs access to it.' });
   });
 
   it('never throws: an exception with an email becomes a fixed error that is not logged or returned', async () => {

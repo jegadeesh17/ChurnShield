@@ -1,11 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const hoisted = vi.hoisted(() => ({ requestJira: vi.fn() }));
+
+vi.mock('@forge/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@forge/api')>();
+  return { ...actual, default: { asUser: vi.fn(() => ({ requestJira: hoisted.requestJira })), asApp: vi.fn() } };
+});
+
 import { NEEDS_AUTHENTICATION_ERR } from '@forge/api/out/api/errors';
 import { InMemoryJiraJsm } from '../../src/adapters/fake/jira-jsm-fake';
+import { LiveDemoData } from '../../src/adapters/live/demo-data-live';
+import { toAdminViewModel } from '../../src/frontend/admin-view-model';
 import { adminHandler } from '../../src/index';
 import { ApiError, TransientApiError } from '../../src/ports/jira-jsm';
 import { getSeedStatus, removeStep, seedStep, type AdminDeps, type AdminResult } from '../../src/resolvers/admin';
 import { loadLedger } from '../../src/services/seeder/ledger';
-import { MESSAGES } from '../../src/shared/messages';
+import { MESSAGES, REQUIRES_JSM } from '../../src/shared/messages';
 import { MemoryStore } from '../../src/storage/kv';
 
 const NOW = Date.parse('2026-12-15T10:00:00Z');
@@ -36,7 +46,11 @@ beforeEach(() => {
     logged.push(String(line));
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  hoisted.requestJira.mockReset();
+});
 
 function consentError(): Error {
   const err = new Error('needs authentication');
@@ -261,5 +275,102 @@ describe('admin resolver', () => {
       code: 'unexpected',
       message: `Reading demo data status failed. ${MESSAGES.unexpected}`,
     });
+  });
+});
+
+describe('AC-41 / AC-68: the availability check through the live adapter', () => {
+  const JSM_TEXT = 'ChurnShield needs Jira Service Management, and your account needs access to it.';
+
+  /** A site where the user is an administrator and /info answers with the given status. */
+  function liveSite(infoStatus: number) {
+    hoisted.requestJira.mockImplementation(async (path: { value: string }) => {
+      if (path.value.startsWith('/rest/api/3/mypermissions')) {
+        return new Response(JSON.stringify({ permissions: { ADMINISTER: { havePermission: true } } }), { status: 200 });
+      }
+      if (path.value === '/rest/servicedeskapi/info') return new Response('{}', { status: infoStatus });
+      throw new Error(`unexpected call ${path.value}`);
+    });
+    const store = new MemoryStore();
+    let n = 0;
+    const deps: AdminDeps = {
+      createPort: (clock) => new LiveDemoData({ store, clock }),
+      store,
+      clock: () => NOW,
+      newId: () => `id-${++n}`,
+    };
+    return deps;
+  }
+
+  const pathsCalled = (): string[] => hoisted.requestJira.mock.calls.map((c) => (c[0] as { value: string }).value);
+
+  it.each([403, 404])('the status call with /info %i reports JSM missing with the blocked reason', async (status) => {
+    const status_ = data(await getSeedStatus({ context }, liveSite(status)));
+    expect(status_.jsm).toBe('missing');
+    expect(status_.blockedReason).toBe(JSM_TEXT);
+    expect(status_.serviceDesks).toEqual([]);
+    expect(toAdminViewModel({ status: status_, busy: false, serviceDeskId: null, engineeringProjectKey: null })).toMatchObject({
+      loadEnabled: false,
+      blockedText: JSM_TEXT,
+    });
+    expect(logged).toEqual([]);
+  });
+
+  it.each([403, 404])('the load step with /info %i stops with the same message and creates nothing', async (status) => {
+    const progress = data(await seedStep({ context, payload: TARGET }, liveSite(status)));
+    expect(progress).toMatchObject({ done: true, outcome: 'refused', message: JSM_TEXT });
+    expect(progress.message).toBe(REQUIRES_JSM);
+    expect(pathsCalled().every((p) => p.startsWith('/rest/api/3/mypermissions') || p === '/rest/servicedeskapi/info')).toBe(
+      true,
+    );
+  });
+
+  it('/info 200 does not report JSM missing', async () => {
+    hoisted.requestJira.mockImplementation(async (path: { value: string }) => {
+      if (path.value.startsWith('/rest/api/3/mypermissions')) {
+        return new Response(JSON.stringify({ permissions: { ADMINISTER: { havePermission: true } } }), { status: 200 });
+      }
+      if (path.value === '/rest/servicedeskapi/info') return new Response('{}', { status: 200 });
+      // The lists that follow are not under test; an empty answer is enough to show the check passed.
+      return new Response(JSON.stringify({ values: [], isLast: true, size: 0 }), { status: 200 });
+    });
+    const store = new MemoryStore();
+    const deps: AdminDeps = {
+      createPort: (clock) => new LiveDemoData({ store, clock }),
+      store,
+      clock: () => NOW,
+      newId: () => 'id-1',
+    };
+    const status = data(await getSeedStatus({ context }, deps));
+    expect(status.jsm).toBe('available');
+    expect(status.blockedReason).not.toBe(JSM_TEXT);
+  });
+
+  it('/info 500 still gives the retryable error, not JSM missing (RC-01)', async () => {
+    const result = await getSeedStatus({ context }, liveSite(500));
+    expect(result).toEqual({
+      ok: false,
+      code: 'transient',
+      message: `Reading demo data status failed. ${MESSAGES.transient}`,
+    });
+  });
+
+  it('/info 429 that repeats still gives the retryable error', async () => {
+    vi.useFakeTimers();
+    const pending = getSeedStatus({ context }, liveSite(429));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await pending).toMatchObject({ ok: false, code: 'transient' });
+  });
+
+  it('AC-66: the consent error from the availability check passes through unchanged', async () => {
+    const deps = liveSite(200);
+    const err = consentError();
+    hoisted.requestJira.mockImplementation(async (path: { value: string }) => {
+      if (path.value.startsWith('/rest/api/3/mypermissions')) {
+        return new Response(JSON.stringify({ permissions: { ADMINISTER: { havePermission: true } } }), { status: 200 });
+      }
+      throw err;
+    });
+    await expect(getSeedStatus({ context }, deps)).rejects.toBe(err);
+    expect(logged).toEqual([]);
   });
 });

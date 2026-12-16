@@ -178,7 +178,7 @@ describe('toAdminViewModel', () => {
     expect(vm.stateText).toBe('Demo data is being removed. Finish removing it first.');
   });
 
-  it('AC-41: JSM missing disables Load and shows "Requires Jira Service Management"', () => {
+  it('AC-41: JSM missing disables Load and shows "ChurnShield needs Jira Service Management, and your account needs access to it."', () => {
     const vm = toAdminViewModel({
       status: status({ jsm: 'missing', serviceDesks: [], engineeringProjects: [], blockedReason: REQUIRES_JSM }),
       busy: false,
@@ -187,7 +187,7 @@ describe('toAdminViewModel', () => {
     });
     expect(vm.loadEnabled).toBe(false);
     expect(vm.removeEnabled).toBe(false);
-    expect(vm.blockedText).toBe('Requires Jira Service Management');
+    expect(vm.blockedText).toBe('ChurnShield needs Jira Service Management, and your account needs access to it.');
   });
 
   it('AC-39: a blocked site disables Load and shows the reason even with a selection', () => {

@@ -116,8 +116,8 @@ export class LiveJiraJsm implements JiraJsmPort {
   constructor(private readonly deps: { store: KeyValueStore; clock: () => number }) {}
 
   async getJsmStatus(): Promise<'available' | 'missing'> {
-    const response = await request(route`/rest/servicedeskapi/info`, { passStatuses: [404] });
-    return response.status === 404 ? 'missing' : 'available';
+    const response = await request(route`/rest/servicedeskapi/info`, { passStatuses: [403, 404] });
+    return response.status === 403 || response.status === 404 ? 'missing' : 'available';
   }
 
   async getBug(key: string): Promise<BugView> {

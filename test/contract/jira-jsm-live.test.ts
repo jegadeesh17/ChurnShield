@@ -386,10 +386,46 @@ describe('live adapter runs as the current user (AC-51)', () => {
     expect(hoisted.asApp).not.toHaveBeenCalled();
   });
 
-  it('getJsmStatus maps 404 to missing and reads the info path', async () => {
+  it('AC-68: getJsmStatus maps 404 to missing and reads the info path', async () => {
     const calls: string[] = [];
     expect(await makeLive('jsm-missing', calls).getJsmStatus()).toBe('missing');
     expect(calls).toEqual(['/rest/servicedeskapi/info']);
+  });
+
+  describe('AC-68: the availability check reads /info status codes', () => {
+    const liveWithInfoStatus = (status: number): LiveJiraJsm => {
+      hoisted.requestJira.mockResolvedValue(status === 200 ? json(jsmInfo) : json({}, status));
+      return new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    };
+
+    it('200 is available', async () => {
+      expect(await liveWithInfoStatus(200).getJsmStatus()).toBe('available');
+      expect(String(hoisted.requestJira.mock.calls[0][0].value)).toBe('/rest/servicedeskapi/info');
+    });
+
+    it('403 is missing', async () => {
+      expect(await liveWithInfoStatus(403).getJsmStatus()).toBe('missing');
+    });
+
+    it('404 is missing', async () => {
+      expect(await liveWithInfoStatus(404).getJsmStatus()).toBe('missing');
+    });
+
+    it('500 is still a retryable error, not missing (RC-01)', async () => {
+      await expect(liveWithInfoStatus(500).getJsmStatus()).rejects.toBeInstanceOf(TransientApiError);
+    });
+
+    it('a 429 that repeats is still a retryable error, not missing', async () => {
+      vi.useFakeTimers();
+      const live = liveWithInfoStatus(429);
+      const pending = live.getJsmStatus().catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await pending).toBeInstanceOf(TransientApiError);
+    });
+
+    it('401 is an ApiError, not missing', async () => {
+      await expect(liveWithInfoStatus(401).getJsmStatus()).rejects.toBeInstanceOf(ApiError);
+    });
   });
 
   it('getBug reads links in both directions and the project type', async () => {

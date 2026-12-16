@@ -87,7 +87,7 @@ describe('findCandidates handler', () => {
   it('AC-42: reports that Jira Service Management is required', async () => {
     const out = await runFindCandidates({ bugKey: 'ENG-1' }, depsWith(makePort({ jsmAvailable: false })));
     expect(out.status).toBe('jsm-missing');
-    expect(out.message).toBe('ChurnShield needs Jira Service Management on this site.');
+    expect(out.message).toBe('ChurnShield needs Jira Service Management, and your account needs access to it.');
   });
   it('never throws: an exception with an email becomes a fixed error that is not logged or returned', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});

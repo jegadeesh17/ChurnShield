@@ -125,7 +125,7 @@ describe('guards', () => {
   it('AC-42: returns the Jira Service Management message when JSM is missing', async () => {
     const { service } = make({ jsmAvailable: false });
     expect(await service.get({ bugKey: 'ENG-1' })).toEqual({
-      error: 'ChurnShield needs Jira Service Management on this site.',
+      error: 'ChurnShield needs Jira Service Management, and your account needs access to it.',
     });
   });
 

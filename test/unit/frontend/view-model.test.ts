@@ -147,10 +147,10 @@ describe('panel view model', () => {
     expect(VIEWER_NOTICE).toBe('Figures are based on customer requests you can view.');
   });
 
-  it('shows Requires Jira Service Management as information, not an error (AC-40)', () => {
+  it('shows the Jira Service Management requirement as information, not an error (AC-40)', () => {
     expect(toPanelViewModel({ state: 'jsm-missing' })).toMatchObject({
       kind: 'info',
-      message: 'Requires Jira Service Management',
+      message: 'ChurnShield needs Jira Service Management, and your account needs access to it.',
     });
   });
 

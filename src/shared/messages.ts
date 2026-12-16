@@ -1,8 +1,11 @@
 import type { ErrorCode } from './log';
 
+/** Shown in the panel, on the demo data page and by the agent actions when JSM is missing or the user cannot reach it. */
+export const REQUIRES_JSM = 'ChurnShield needs Jira Service Management, and your account needs access to it.';
+
 /** One fixed string per error code. Jira bodies and exception texts never reach users, Rovo or logs. */
 export const MESSAGES: Record<ErrorCode, string> = {
-  'jsm-missing': 'ChurnShield needs Jira Service Management on this site.',
+  'jsm-missing': REQUIRES_JSM,
   'not-engineering': 'ChurnShield analyses engineering work items.',
   'not-visible': 'You cannot view this work item.',
   transient: 'Could not load customer requests. Try again.',
@@ -12,9 +15,6 @@ export const MESSAGES: Record<ErrorCode, string> = {
   blocked: 'This action is not available on this site.',
   unexpected: 'Something went wrong. Try again.',
 };
-
-/** Text shown in panel and admin page when JSM is missing (information, not an error). */
-export const REQUIRES_JSM = 'Requires Jira Service Management';
 
 export function messageFor(code: ErrorCode): string {
   return MESSAGES[code];
