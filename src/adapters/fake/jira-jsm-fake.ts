@@ -104,6 +104,8 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   readonly links: FakeLink[] = [];
   readonly invisibleKeys = new Set<string>();
   readonly slaInvisibleKeys = new Set<string>();
+  /** Project keys the current user holds no BROWSE_PROJECTS permission on, as after losing access. */
+  readonly invisibleProjectKeys = new Set<string>();
   readonly searchRejectedProjectKeys = new Set<string>();
   /** Old key to new key. Reading an old key returns the issue under its new key, as Jira's bulk read does. */
   readonly movedKeys = new Map<string, string>();
@@ -316,6 +318,10 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     this.enter('isSiteAdmin');
     return this.asAdmin;
   }
+  async canBrowseProject(projectKey: string): Promise<boolean> {
+    this.enter('canBrowseProject');
+    return this.projects.has(projectKey) && !this.invisibleProjectKeys.has(projectKey);
+  }
   async listCreatableProjects(): Promise<CreatableProject[]> {
     this.enter('listCreatableProjects');
     return [...this.projects.values()]
@@ -440,14 +446,19 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       .map(([key]) => key)
       .sort();
   }
-  async findBySummary(projectKey: string, summary: string, createdSinceMs: number): Promise<string[]> {
+  async findBySummary(
+    projectKey: string,
+    summary: string,
+    createdSinceMs: number,
+    reporter: 'current-user' | 'any' = 'current-user',
+  ): Promise<string[]> {
     this.enter('findBySummary');
     return [...this.issues.values()]
       .filter(
         (i) =>
           i.projectKey === projectKey &&
           i.summary === summary &&
-          i.reporterAccountId === this.accountId &&
+          (reporter === 'any' || i.reporterAccountId === this.accountId) &&
           Date.parse(i.created) >= createdSinceMs &&
           this.isVisible(i.key),
       )

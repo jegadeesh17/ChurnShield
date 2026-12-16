@@ -27,7 +27,9 @@ import {
   SEED_REMOVED,
   SEED_REMOVED_WITH_SKIPPED,
   SEED_REMOVING,
+  seedOrganizationExists,
   seedPriorityWarning,
+  seedProjectNotVisible,
 } from '../../shared/messages';
 import { ELIGIBILITY_CACHE_MS, PROBE_CONCURRENCY, SEED_CONCURRENCY, STEP_BUDGET_MS } from '../../config';
 import { mapWithConcurrency } from '../../shared/concurrency';
@@ -47,6 +49,7 @@ import {
   type LedgerItemKind,
   type LedgerItemState,
   type ObservedSla,
+  type SeedBlocked,
   type SeedLedger,
 } from './ledger';
 
@@ -277,12 +280,17 @@ export function createSeeder(d: SeederDeps): Seeder {
     };
   }
 
+  /** The page text for a load that stopped for good. */
+  const blockedText = (blocked: SeedBlocked): string =>
+    blocked.reason === 'organization-exists' ? seedOrganizationExists(blocked.name) : SEED_MARKERS_REJECTED;
+
   function compose(lists: Lists, ledger: SeedLedger | undefined): SeedStatusView {
-    // A load that stopped for good keeps Load disabled until the data is removed (AC-75).
-    const ledgerBlockedReason = ledger?.blocked && ledger.status === 'loading' ? SEED_MARKERS_REJECTED : undefined;
+    // A load that stopped for good keeps Load disabled until the data is removed (AC-75, AC-81).
+    const blocked = ledger?.blocked && ledger.status === 'loading' ? ledger.blocked : undefined;
     return {
       ...lists,
-      ...(lists.blockedReason === undefined && ledgerBlockedReason ? { blockedReason: ledgerBlockedReason } : {}),
+      ...(lists.blockedReason === undefined && blocked ? { blockedReason: blockedText(blocked) } : {}),
+      ...(blocked?.reason === 'organization-exists' ? { foundNotDeleted: [blocked.name] } : {}),
       state: ledger ? STATE_OF[ledger.status] : 'none',
       created: createdFrom(ledger),
       ...(ledger?.observedSla ? { observedSla: ledger.observedSla } : {}),
@@ -298,6 +306,14 @@ export function createSeeder(d: SeederDeps): Seeder {
     return compose(await readLists(), ledger);
   }
 
+  /** The first project recorded in the ledger that the current user can no longer browse (AC-82). */
+  async function hiddenProject(ledger: SeedLedger): Promise<string | undefined> {
+    for (const key of [ledger.serviceProjectKey, ledger.engineeringProjectKey]) {
+      if (!(await d.port.canBrowseProject(key))) return key;
+    }
+    return undefined;
+  }
+
   async function loadStep(target?: SeedTarget): Promise<SeedProgress> {
     const startMs = d.clock();
     // The recorded desk wins over the pick, as the ledger wins over the target below.
@@ -310,6 +326,9 @@ export function createSeeder(d: SeederDeps): Seeder {
       outcome,
       status: compose(lists, await loadLedger(d.store)),
     });
+    // Before the guard texts below, so a project the user lost sight of is named instead of reported as missing.
+    const hidden = recorded && (await hiddenProject(recorded));
+    if (hidden) return stop('project-not-visible', seedProjectNotVisible(hidden), 'refused');
     if (lists.blockedReason) return stop('blocked', lists.blockedReason, 'refused');
 
     const token = d.newId();
@@ -321,7 +340,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       if (existing) {
         // A partial load continues with the targets and the owner recorded in its ledger; the current picks are ignored.
         if (!isLoadingAdmin(existing)) return await stop('other-admin', SEED_OTHER_ADMIN, 'refused');
-        if (existing.blocked) return await stop('blocked', SEED_MARKERS_REJECTED, 'refused');
+        if (existing.blocked) return await stop('blocked', blockedText(existing.blocked), 'refused');
         return await runLoad(lists, existing, startMs);
       }
       const desk = target && lists.serviceDesks.find((s) => s.id === target.serviceDeskId);
@@ -451,16 +470,17 @@ export function createSeeder(d: SeederDeps): Seeder {
           continue;
         }
         if (overBudget()) return { complete: false, count };
+        // An organization with this name that the ledger has no item for is not ours: never use it, never delete it
+        // (AC-81). The item is recorded as `creating` only after this check, so a later recovery can trust the name.
+        if (await d.port.findOrganizationByName(name)) {
+          ledger = { ...ledger, blocked: { reason: 'organization-exists', name }, updatedAtMs: d.clock() };
+          await persist();
+          return { complete: false, count };
+        }
         add(id, 'organization');
         await persist();
-        // Live JSM rejects a duplicate organization name, so an existing one is reused. It is not ours to delete.
-        const existingOrg = await d.port.findOrganizationByName(name);
-        if (existingOrg) {
-          move(id, 'created', { orgId: existingOrg.id, createdByUs: false });
-        } else {
-          const org = await d.port.createOrganization(name, serviceDeskId);
-          move(id, 'created', { orgId: org.id, createdByUs: true });
-        }
+        const org = await d.port.createOrganization(name, serviceDeskId);
+        move(id, 'created', { orgId: org.id, createdByUs: true });
         await persist();
         count++;
       }
@@ -687,7 +707,7 @@ export function createSeeder(d: SeederDeps): Seeder {
         return {
           done: true,
           phase: 'blocked',
-          message: SEED_MARKERS_REJECTED,
+          message: blockedText(ledger.blocked),
           outcome: 'warning',
           status: compose(lists, ledger),
         };
@@ -734,6 +754,16 @@ export function createSeeder(d: SeederDeps): Seeder {
     const startMs = d.clock();
     const recorded = await loadLedger(d.store);
     const lists = await readLists({ deskId: recorded?.serviceDeskId, reuseFresh: true });
+    const hidden = recorded && (await hiddenProject(recorded));
+    if (hidden) {
+      return {
+        done: true,
+        phase: 'project-not-visible',
+        message: seedProjectNotVisible(hidden),
+        outcome: 'refused',
+        status: compose(lists, recorded),
+      };
+    }
     const token = d.newId();
     if (!(await acquireLock(d.store, token, d.clock()))) {
       return {
@@ -923,15 +953,15 @@ export function createSeeder(d: SeederDeps): Seeder {
     for (const key of await d.port.findBySeedLabel()) {
       if (!recorded.has(key)) notDeleted.add(key);
     }
-    // An issue whose create could not be settled has no key; any issue that may be it is reported, never deleted.
-    if (isLoadingAdmin(ledger)) {
-      for (const [id, item] of Object.entries(ledger.items)) {
-        const spec = DATASET.find((i) => i.id === id);
-        if (item.kind !== 'issue' || item.state !== 'unresolved' || item.key || !spec) continue;
-        const projectKey = spec.kind === 'bug' ? ledger.engineeringProjectKey : ledger.serviceProjectKey;
-        for (const key of await d.port.findBySummary(projectKey, spec.summary, item.startedAtMs - RECOVERY_LOOKBACK_MS)) {
-          if (!recorded.has(key)) notDeleted.add(key);
-        }
+    // An issue whose create could not be settled has no key. Any issue that may be it, whoever reported it, is
+    // reported for any removing admin and never deleted (AC-83).
+    for (const [id, item] of Object.entries(ledger.items)) {
+      const spec = DATASET.find((i) => i.id === id);
+      if (item.kind !== 'issue' || item.state !== 'unresolved' || item.key || !spec) continue;
+      const projectKey = spec.kind === 'bug' ? ledger.engineeringProjectKey : ledger.serviceProjectKey;
+      const leftovers = await d.port.findBySummary(projectKey, spec.summary, item.startedAtMs - RECOVERY_LOOKBACK_MS, 'any');
+      for (const key of leftovers) {
+        if (!recorded.has(key)) notDeleted.add(key);
       }
     }
     const found = [...notDeleted].sort();

@@ -136,6 +136,21 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     return asObject(permissions.ADMINISTER).havePermission === true;
   }
 
+  async canBrowseProject(projectKey: string): Promise<boolean> {
+    try {
+      const response = await request(
+        route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=${'BROWSE_PROJECTS'}`,
+      );
+      const permissions = asObject((await readObject(response)).permissions);
+      return asObject(permissions.BROWSE_PROJECTS).havePermission === true;
+    } catch (error) {
+      rethrowIfNeedsAuthentication(error);
+      // The request layer reports 403 and 404 alike: the project is hidden or gone. Any other failure is not an answer.
+      if (error instanceof NotVisibleError) return false;
+      throw error;
+    }
+  }
+
   async listCreatableProjects(): Promise<CreatableProject[]> {
     const projects: CreatableProject[] = [];
     let start = 0;
@@ -371,10 +386,15 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     return issues.map((i) => i.key);
   }
 
-  async findBySummary(projectKey: string, summary: string, createdSinceMs: number): Promise<string[]> {
+  async findBySummary(
+    projectKey: string,
+    summary: string,
+    createdSinceMs: number,
+    reporter: 'current-user' | 'any' = 'current-user',
+  ): Promise<string[]> {
     // The text search is fuzzy and the date bound is day-precise, so the exact checks are made on the results.
     const jql =
-      `project = ${jqlString(projectKey)} AND reporter = currentUser()` +
+      `project = ${jqlString(projectKey)}${reporter === 'current-user' ? ' AND reporter = currentUser()' : ''}` +
       ` AND summary ~ ${jqlString(`"${jqlEscape(summary)}"`)} AND created >= ${jqlString(dayBefore(createdSinceMs))}`;
     const issues = await searchIssues(jql, ['summary', 'created']);
     return issues

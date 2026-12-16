@@ -39,9 +39,10 @@ export interface BugPriority {
 }
 
 /** Why a load stopped before finishing. The page shows the matching text and disables Load. */
-export interface SeedBlocked {
-  reason: 'markers-rejected';
-}
+export type SeedBlocked =
+  | { reason: 'markers-rejected' }
+  /** A demo organization that exists but is not recorded as created by this installation. `name` is the fictitious demo name. */
+  | { reason: 'organization-exists'; name: string };
 
 export interface SeedLedger {
   version: 1;

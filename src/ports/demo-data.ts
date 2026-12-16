@@ -47,6 +47,8 @@ export interface OrganizationRef {
 export interface DemoDataPort {
   /** True when the current user holds the ADMINISTER permission. */
   isSiteAdmin(): Promise<boolean>;
+  /** True when the current user holds BROWSE_PROJECTS on the project. A project that does not exist or cannot be seen is false. */
+  canBrowseProject(projectKey: string): Promise<boolean>;
   /** Non-service projects the user can create work items in. */
   listCreatableProjects(): Promise<CreatableProject[]>;
   /** A request type of the service desk whose only required fields are summary and description. */
@@ -68,8 +70,17 @@ export interface DemoDataPort {
   readSeedEvidence(key: string): Promise<SeedEvidence>;
   /** Keys carrying the churnshield-demo label. Evidence only, never authority to delete. */
   findBySeedLabel(): Promise<string[]>;
-  /** Work items in the project with this exact summary, reported by the current user, created at or after `createdSinceMs`. */
-  findBySummary(projectKey: string, summary: string, createdSinceMs: number): Promise<string[]>;
+  /**
+   * Work items in the project with this exact summary, created at or after `createdSinceMs`. `reporter` 'current-user'
+   * (the default) keeps only items the current user reported and is what recovery adopts from; 'any' drops that
+   * condition and is used only to report possible leftovers, never to adopt or delete.
+   */
+  findBySummary(
+    projectKey: string,
+    summary: string,
+    createdSinceMs: number,
+    reporter?: 'current-user' | 'any',
+  ): Promise<string[]>;
   findOrganizationByName(name: string): Promise<OrganizationRef | undefined>;
   /** Creates the organization and adds it to the service desk. */
   createOrganization(name: string, serviceDeskId: string): Promise<OrganizationRef>;

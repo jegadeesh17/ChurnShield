@@ -133,6 +133,11 @@ function jiraWithWrites(options: MockOptions = {}) {
     const p = url.pathname;
 
     if (p === '/rest/api/3/mypermissions') {
+      const projectKey = url.searchParams.get('projectKey');
+      if (projectKey !== null) {
+        if (!projects.some((x) => x.key === projectKey)) return json({}, 404);
+        return json({ permissions: { BROWSE_PROJECTS: { key: 'BROWSE_PROJECTS', havePermission: true } } });
+      }
       return json({ permissions: { ADMINISTER: { key: 'ADMINISTER', havePermission: true } } });
     }
     if (p === '/rest/api/3/project/search') {
@@ -310,6 +315,7 @@ describe('live DemoDataPort runs as the current user (AC-51)', () => {
   it('uses asUser for every call and never asApp', async () => {
     const { live } = makeLive();
     await live.isSiteAdmin();
+    await live.canBrowseProject('ENG');
     await live.listCreatableProjects();
     await live.findRequestType(SERVICE_DESK_ID);
     await live.findBugIssueType('ENG');
@@ -323,6 +329,7 @@ describe('live DemoDataPort runs as the current user (AC-51)', () => {
     await live.readSeedEvidence(key);
     await live.findBySeedLabel();
     await live.findBySummary('SUP', 'Seeded request', 0);
+    await live.findBySummary('SUP', 'Seeded request', 0, 'any');
     await live.countOrganizationUsers(org.id);
     await live.deleteOrganization(org.id);
     await live.setPriority(key, '4');
@@ -346,6 +353,44 @@ describe('reads', () => {
     );
     const live = new LiveDemoData({ store: new MemoryStore(), clock: () => 0 });
     expect(await live.isSiteAdmin()).toBe(false);
+  });
+
+  it('AC-82: canBrowseProject asks for BROWSE_PROJECTS on the project and is true when it is held', async () => {
+    const { live, calls } = makeLive();
+    expect(await live.canBrowseProject('ENG')).toBe(true);
+    expect(calls[0].path).toBe('/rest/api/3/mypermissions?projectKey=ENG&permissions=BROWSE_PROJECTS');
+  });
+
+  it('AC-82: canBrowseProject is false when the permission is not held', async () => {
+    hoisted.requestJira.mockResolvedValue(
+      json({ permissions: { BROWSE_PROJECTS: { key: 'BROWSE_PROJECTS', havePermission: false } } }),
+    );
+    const live = new LiveDemoData({ store: new MemoryStore(), clock: () => 0 });
+    expect(await live.canBrowseProject('ENG')).toBe(false);
+  });
+
+  it('AC-82: canBrowseProject is false for a project that answers 404 or 403 and for a body without the permission', async () => {
+    const { live } = makeLive();
+    expect(await live.canBrowseProject('GONE')).toBe(false);
+    hoisted.requestJira.mockResolvedValueOnce(json({}, 403));
+    expect(await live.canBrowseProject('ENG')).toBe(false);
+    hoisted.requestJira.mockResolvedValueOnce(json({ permissions: {} }));
+    expect(await live.canBrowseProject('ENG')).toBe(false);
+  });
+
+  it('AC-82: canBrowseProject does not read a server error or a rate limit as "cannot see"', async () => {
+    const { live } = makeLive();
+    hoisted.requestJira.mockResolvedValueOnce(json({}, 500));
+    await expect(live.canBrowseProject('ENG')).rejects.toBeInstanceOf(TransientApiError);
+    hoisted.requestJira.mockResolvedValueOnce(json({}, 400));
+    await expect(live.canBrowseProject('ENG')).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('AC-82: the consent error from the permission read passes through canBrowseProject unchanged', async () => {
+    const consent = Object.assign(new Error('consent'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+    hoisted.requestJira.mockRejectedValueOnce(consent);
+    const live = new LiveDemoData({ store: new MemoryStore(), clock: () => 0 });
+    await expect(live.canBrowseProject('ENG')).rejects.toBe(consent);
   });
 
   it('listCreatableProjects asks for projects the user can create in and sorts by name', async () => {
@@ -709,6 +754,19 @@ describe('read-back and deletion', () => {
       'project = "SUP" AND reporter = currentUser() AND summary ~ "\\"Exact summary\\"" AND created >= "2026-12-14"',
     );
     expect(await live.findBySummary('SUP', 'Exact summary', Date.UTC(2026, 11, 15, 10, 1))).toEqual([]);
+  });
+
+  it('AC-83: findBySummary with reporter any drops the reporter clause and keeps the other checks', async () => {
+    const { live, calls } = makeLive();
+    const key = await seedRequest(live, 'Exact summary');
+    await seedRequest(live, 'Exact summary and more');
+    calls.length = 0;
+    const since = Date.UTC(2026, 11, 15, 9, 59);
+    expect(await live.findBySummary('SUP', 'Exact summary', since, 'any')).toEqual([key]);
+    expect((calls[0].body as { jql: string }).jql).toBe(
+      'project = "SUP" AND summary ~ "\\"Exact summary\\"" AND created >= "2026-12-14"',
+    );
+    expect(await live.findBySummary('SUP', 'Exact summary', Date.UTC(2026, 11, 15, 10, 1), 'any')).toEqual([]);
   });
 
   it('findBySummary quotes a summary containing a double quote or a backslash', async () => {

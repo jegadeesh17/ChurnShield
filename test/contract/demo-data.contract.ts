@@ -43,6 +43,13 @@ export function runDemoDataContract(
       expect(await fresh().isSiteAdmin()).toBe(true);
     });
 
+    test(['canBrowseProject'], 'AC-82: canBrowseProject is true for a project the user can see and false for an unknown one', async () => {
+      const port = fresh();
+      expect(await port.canBrowseProject(ENG)).toBe(true);
+      expect(await port.canBrowseProject('SUP')).toBe(true);
+      expect(await port.canBrowseProject('NOPE')).toBe(false);
+    });
+
     test(['listCreatableProjects'], 'listCreatableProjects lists engineering projects and no service project', async () => {
       const projects = await fresh().listCreatableProjects();
       expect(projects.map((p) => p.key)).toContain(ENG);
@@ -158,6 +165,16 @@ export function runDemoDataContract(
       expect(await port.findBySummary('SUP', 'Exact summary', 0)).toEqual([key]);
       expect(await port.findBySummary('SUP', 'Exact summary', Date.UTC(2100, 0, 1))).toEqual([]);
       expect(await port.findBySummary(ENG, 'Exact summary', 0)).toEqual([]);
+    });
+
+    test(['createRequest', 'findBySummary'], 'AC-83: findBySummary with reporter any applies the same summary, project and date checks', async () => {
+      const port = fresh();
+      const key = await newRequest(port, 'Exact summary');
+      await newRequest(port, 'Exact summary and more');
+      expect(await port.findBySummary('SUP', 'Exact summary', 0, 'any')).toEqual([key]);
+      expect(await port.findBySummary('SUP', 'Exact summary', 0, 'current-user')).toEqual([key]);
+      expect(await port.findBySummary('SUP', 'Exact summary', Date.UTC(2100, 0, 1), 'any')).toEqual([]);
+      expect(await port.findBySummary(ENG, 'Exact summary', 0, 'any')).toEqual([]);
     });
 
     test(['findOrganizationByName', 'createOrganization', 'countOrganizationUsers', 'deleteOrganization'], 'organizations can be created, found, counted and deleted; a new one has no users', async () => {

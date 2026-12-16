@@ -191,19 +191,16 @@ describe('removal after an interrupted load (AC-35, AC-36, AC-37)', () => {
 });
 
 describe('demo organizations that already exist', () => {
-  it('a load reuses an existing demo organization instead of creating a duplicate', async () => {
+  it('a load stops at an existing demo organization it did not create and never deletes it (AC-81)', async () => {
     const { fake, store, seeder } = setup();
     const existing = await fake.createOrganization(ORGANIZATION_NAMES[0], '1');
     const progress = await loadAll(seeder);
-    expect(progress.status.state).toBe('loaded');
-    expect(fake.organizations.size).toBe(ORGANIZATION_NAMES.length);
-    expect(fake.writeLog.filter((w) => w.method === 'createOrganization')).toHaveLength(ORGANIZATION_NAMES.length);
-    const item = (await loadLedger(store))?.items[orgItemId(ORGANIZATION_NAMES[0])];
-    expect(item?.orgId).toBe(existing.id);
-    // The seeder did not create it, so removal leaves it and reports it.
-    expect(item?.createdByUs).toBe(false);
+    expect(progress.outcome).toBe('warning');
+    expect(progress.status.state).toBe('partial');
+    expect(progress.status.foundNotDeleted).toEqual([ORGANIZATION_NAMES[0]]);
+    expect((await loadLedger(store))?.items[orgItemId(ORGANIZATION_NAMES[0])]).toBeUndefined();
     const removed = await removeAll(seeder);
-    expect(removed.status.foundNotDeleted).toEqual([ORGANIZATION_NAMES[0]]);
+    expect(removed.outcome).toBe('success');
     expect(fake.organizations.has(existing.id)).toBe(true);
     expect(fake.organizations.size).toBe(1);
   });
