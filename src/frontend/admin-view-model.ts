@@ -1,6 +1,6 @@
 import type { AdminResult } from '../resolvers/admin';
 import type { SeedProgress, SeedStatusView } from '../services/seeder/seeder';
-import { SEED_ALREADY_PRESENT, SEED_REMOVING } from '../shared/messages';
+import { SEED_ALREADY_PRESENT, SEED_REMOVING, seedPriorityWarning } from '../shared/messages';
 
 export interface PickerOption {
   label: string;
@@ -35,6 +35,8 @@ export interface AdminViewModel {
   loadEnabled: boolean;
   removeEnabled: boolean;
   createdLines: string[];
+  /** Set when the sample bug ended with a priority that is not Low-equivalent (AC-70). */
+  priorityWarningText: string | null;
   foundNotDeletedText: string | null;
 }
 
@@ -54,10 +56,11 @@ const STATE_TEXT: Record<SeedStatusView['state'], string> = {
 };
 
 export function formatObservedSla(sla: NonNullable<SeedStatusView['observedSla']>): string {
-  return (
+  const line =
     `Observed SLA states: ${sla.breached} breached, ${sla.nearBreach} near breach, ` +
-    `${sla.onTrack} on track, ${sla.paused} paused, ${sla.noSla} no SLA`
-  );
+    `${sla.onTrack} on track, ${sla.paused} paused, ${sla.noSla} no SLA`;
+  // Absent in a ledger written before hidden SLAs were counted (AC-74).
+  return sla.notVisible !== undefined && sla.notVisible > 0 ? `${line}, ${sla.notVisible} SLA not visible` : line;
 }
 
 /** A picker with exactly one choice is pre-selected; with none or several it starts empty. */
@@ -75,6 +78,7 @@ function createdLinesFrom(status: SeedStatusView): string[] {
   const { bug, linked, unlinked, organizations } = status.created;
   const lines: string[] = [];
   if (bug) lines.push(`Bug: ${bug}`);
+  if (status.bugPriority) lines.push(`Sample bug priority: ${status.bugPriority.name}`);
   if (linked.length > 0) lines.push(`Linked requests: ${linked.join(', ')}`);
   if (unlinked.length > 0) lines.push(`Unlinked requests: ${unlinked.join(', ')}`);
   if (organizations.length > 0) lines.push(`Organizations: ${organizations.join(', ')}`);
@@ -126,6 +130,22 @@ export function toStepNotice(result: AdminResult<SeedProgress>): StepNotice {
   }
 }
 
+export interface AdminNotices {
+  step: StepNotice | null;
+  statusError: string | null;
+  blockedText: string | null;
+}
+
+/**
+ * Decides which notices the page shows. A failed status read replaces an error step notice, so one action leaves one
+ * error (AC-85). A blocked text that the step notice already carries is shown once (AC-81, AC-82).
+ */
+export function selectNotices(input: AdminNotices): AdminNotices {
+  const step = input.statusError !== null && input.step?.appearance === 'error' ? null : input.step;
+  const blockedText = step !== null && step.text === input.blockedText ? null : input.blockedText;
+  return { step, statusError: input.statusError, blockedText };
+}
+
 export function toAdminViewModel(input: AdminViewInput): AdminViewModel {
   const { status, busy } = input;
   if (status === null) {
@@ -144,6 +164,7 @@ export function toAdminViewModel(input: AdminViewInput): AdminViewModel {
       loadEnabled: false,
       removeEnabled: false,
       createdLines: [],
+      priorityWarningText: null,
       foundNotDeletedText: null,
     };
   }
@@ -185,6 +206,8 @@ export function toAdminViewModel(input: AdminViewInput): AdminViewModel {
     loadEnabled: !busy && canLoad && (!needsSelection || hasSelection),
     removeEnabled: !busy && status.state !== 'none',
     createdLines: createdLinesFrom(status),
+    priorityWarningText:
+      status.bugPriority && !status.bugPriority.lowEquivalent ? seedPriorityWarning(status.bugPriority.name) : null,
     foundNotDeletedText:
       status.foundNotDeleted && status.foundNotDeleted.length > 0
         ? `Found, not deleted: ${status.foundNotDeleted.join(', ')}`
