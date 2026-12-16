@@ -1,4 +1,11 @@
-import { CANDIDATE_LIMIT, CANDIDATE_WINDOW_DAYS, EXCERPT_CHARS, MAX_SERVICE_PROJECTS } from '../config';
+import {
+  ACTION_BUDGET_MS,
+  CANDIDATE_LIMIT,
+  CANDIDATE_WINDOW_DAYS,
+  EXCERPT_CHARS,
+  MAX_SERVICE_PROJECTS,
+  PROBE_CONCURRENCY,
+} from '../config';
 import { excerpt, extractSearchTerms, isIssueKey, redact } from '../domain/text';
 import {
   ApiError,
@@ -8,6 +15,7 @@ import {
   type CandidateView,
   type JiraJsmPort,
 } from '../ports/jira-jsm';
+import { mapWithConcurrency } from '../shared/concurrency';
 import { logEvent, type ErrorCode } from '../shared/log';
 import { candidatesFoundMessage, messageFor, noCandidatesMessage } from '../shared/messages';
 
@@ -18,6 +26,8 @@ export interface SearchDescription {
   terms: string[];
   limit: 20;
   recentFill: boolean;
+  /** Project keys whose own search was rejected or never started in time. */
+  skippedServiceProjects: string[];
 }
 export interface Candidate {
   key: string;
@@ -53,14 +63,20 @@ function errorOutput(bugKey: string, err: unknown): FindCandidatesOutput {
   return fail('error', code);
 }
 
-export function createCandidateService(d: { port: JiraJsmPort }): {
+const isRejectedSearch = (err: unknown): boolean => err instanceof ApiError && err.status === 400;
+
+type KeyOutcome = { key: string; views: CandidateView[] } | { key: string; rejected: true } | { key: string; late: true };
+
+export function createCandidateService(d: { port: JiraJsmPort; clock?: () => number }): {
   find(input: { bugKey: string; searchTerms?: string }): Promise<FindCandidatesOutput>;
 } {
   const { port } = d;
+  const clock = d.clock ?? Date.now;
 
   async function find(input: { bugKey: string; searchTerms?: string }): Promise<FindCandidatesOutput> {
     const bugKey = typeof input?.bugKey === 'string' ? input.bugKey.trim() : '';
     if (!isIssueKey(bugKey)) return fail('invalid-input', 'invalid-input');
+    const startedAt = clock();
     try {
       if ((await port.getJsmStatus()) === 'missing') return fail('jsm-missing', 'jsm-missing');
       let bug;
@@ -86,22 +102,76 @@ export function createCandidateService(d: { port: JiraJsmPort }): {
           found.push({ view, matchedBy });
         }
       };
-      const search = (searchTerms: string[], limit: number): Promise<CandidateView[]> =>
+      // Keys dropped from the search (rejected, or not reached in time) and keys that answered at least once.
+      const dropped = new Set<string>();
+      const answered = new Set<string>();
+      let perProject = false;
+      let answeredInPass = 0; // projects that returned a result in the most recent search
+      const searchKeys = (keys: string[], searchTerms: string[], limit: number): Promise<CandidateView[]> =>
         port.searchRequests({
-          projectKeys,
+          projectKeys: keys,
           createdWithinDays: CANDIDATE_WINDOW_DAYS,
           terms: searchTerms,
           notLinkedTo: bugKey,
           limit,
         });
+      /** Searches each project on its own, newest first. Nothing new starts after the action budget or a failure. */
+      const searchEach = async (keys: string[], searchTerms: string[], limit: number): Promise<CandidateView[]> => {
+        let failed = false;
+        const outcomes = await mapWithConcurrency<string, KeyOutcome>(keys, PROBE_CONCURRENCY, async (key) => {
+          if (failed || clock() - startedAt >= ACTION_BUDGET_MS) return { key, late: true };
+          try {
+            return { key, views: await searchKeys([key], searchTerms, limit) };
+          } catch (err) {
+            if (isRejectedSearch(err)) return { key, rejected: true };
+            failed = true;
+            throw err;
+          }
+        });
+        const views: CandidateView[] = [];
+        for (const outcome of outcomes) {
+          if ('views' in outcome) {
+            answered.add(outcome.key);
+            answeredInPass++;
+            views.push(...outcome.views);
+          } else if ('rejected' in outcome) {
+            answered.delete(outcome.key);
+            dropped.add(outcome.key);
+          } else if (!answered.has(outcome.key)) dropped.add(outcome.key);
+        }
+        return views
+          .sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || a.key.localeCompare(b.key))
+          .slice(0, limit);
+      };
+      const search = async (searchTerms: string[], limit: number): Promise<CandidateView[]> => {
+        const keys = projectKeys.filter((k) => !dropped.has(k));
+        answeredInPass = 0;
+        if (keys.length === 0) return [];
+        if (perProject) return searchEach(keys, searchTerms, limit);
+        try {
+          const views = await searchKeys(keys, searchTerms, limit);
+          for (const k of keys) answered.add(k);
+          answeredInPass = keys.length;
+          return views;
+        } catch (err) {
+          if (!isRejectedSearch(err)) throw err;
+          if (keys.length === 1) {
+            answered.delete(keys[0]);
+            dropped.add(keys[0]); // one project, nothing to retry
+            return [];
+          }
+          perProject = true;
+          return searchEach(keys, searchTerms, limit);
+        }
+      };
 
       let recentFill = false;
       if (projectKeys.length > 0) {
         if (terms.length > 0) take(await search(terms, CANDIDATE_LIMIT), 'terms');
-        if (found.length < CANDIDATE_LIMIT) {
-          recentFill = true;
+        if (found.length < CANDIDATE_LIMIT && projectKeys.some((k) => !dropped.has(k))) {
           // Ask for extra rows: the most recent ones may repeat the first pass or excluded keys.
           take(await search([], CANDIDATE_LIMIT + found.length + excluded.size), 'recent');
+          recentFill = answeredInPass > 0;
         }
       }
 
@@ -122,12 +192,13 @@ export function createCandidateService(d: { port: JiraJsmPort }): {
       }));
 
       const searched: SearchDescription = {
-        serviceProjects: projectKeys,
+        serviceProjects: projectKeys.filter((k) => !dropped.has(k)),
         statusFilter: 'not Done',
         createdWithinDays: CANDIDATE_WINDOW_DAYS,
         terms,
         limit: CANDIDATE_LIMIT,
         recentFill,
+        skippedServiceProjects: projectKeys.filter((k) => dropped.has(k)),
       };
       return {
         status: 'ok',

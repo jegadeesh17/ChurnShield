@@ -65,6 +65,8 @@ export interface FakeData {
   invisibleKeys?: string[];
   /** Keys the current user can view but whose SLA they cannot read. */
   slaInvisibleKeys?: string[];
+  /** Project keys that make any request search naming them fail with a 400 (a portal-only desk). */
+  searchRejectedProjectKeys?: string[];
 }
 
 export type FakeWrite = { method: string; [field: string]: unknown };
@@ -100,6 +102,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   readonly links: FakeLink[] = [];
   readonly invisibleKeys = new Set<string>();
   readonly slaInvisibleKeys = new Set<string>();
+  readonly searchRejectedProjectKeys = new Set<string>();
   readonly writeLog: FakeWrite[] = [];
   /** Every port call as method or method:detail, in order. */
   readonly callLog: string[] = [];
@@ -140,6 +143,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     for (const l of data.links ?? []) this.links.push({ ...l });
     for (const k of data.invisibleKeys ?? []) this.invisibleKeys.add(k);
     for (const k of data.slaInvisibleKeys ?? []) this.slaInvisibleKeys.add(k);
+    for (const k of data.searchRejectedProjectKeys ?? []) this.searchRejectedProjectKeys.add(k);
   }
 
   addIssue(i: FakeIssue): StoredIssue {
@@ -250,6 +254,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
 
   async searchRequests(q: RequestSearch): Promise<CandidateView[]> {
     this.enter('searchRequests');
+    if (q.projectKeys.some((k) => this.searchRejectedProjectKeys.has(k))) throw new ApiError(400, 'search rejected');
     const linked = new Set(this.linkedKeys(q.notLinkedTo));
     const cutoff = this.now() - q.createdWithinDays * 86_400_000;
     const matches = [...this.issues.values()].filter((i) => {

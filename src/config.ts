@@ -9,6 +9,8 @@ export const MAX_SERVICE_PROJECTS = 25;
 export const MAX_LINK_KEYS = 10;
 export const EXCERPT_CHARS = 300;
 export const STEP_BUDGET_MS = 12_000;
+/** No new per-project candidate search starts once an action has run this long. */
+export const ACTION_BUDGET_MS = 15_000;
 export const SEED_CONCURRENCY = 3;
 /** Desks whose eligibility is probed at once when the page reads its status. */
 export const PROBE_CONCURRENCY = 3;
