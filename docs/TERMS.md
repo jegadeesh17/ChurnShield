@@ -18,7 +18,7 @@ To the fullest extent the law allows, the developer of ChurnShield is not liable
 
 ## Your responsibility
 
-- You decide what to do with the app's results. The app never changes a bug's priority and never sends messages to customers.
+- You decide what to do with the app's results. The app never changes the priority of your work items and never sends messages to customers; the only priority it sets is on the sample bug it creates when you load demo data.
 - You review every draft before you send it, and you decide your priorities. The app links requests only after you confirm the exact request keys.
 - Jira and Jira Service Management permissions still apply: the app acts as the signed-in user.
 
