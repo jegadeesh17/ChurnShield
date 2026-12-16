@@ -1,6 +1,6 @@
 import { computeImpact, type ImpactRequest, type ImpactResult } from '../domain/impact';
 import { MAX_LINKED_REQUESTS, SLA_CONCURRENCY } from '../config';
-import { ApiError, NotVisibleError, TransientApiError, type JiraJsmPort } from '../ports/jira-jsm';
+import { ApiError, NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication, type JiraJsmPort } from '../ports/jira-jsm';
 import type { SlaSnapshot } from '../ports/types';
 import { mapWithConcurrency } from '../shared/concurrency';
 import { logEvent, type ErrorCode } from '../shared/log';
@@ -94,6 +94,7 @@ export function createImpactService(d: { port: JiraJsmPort; clock: () => number 
         truncated,
       };
     } catch (err) {
+      rethrowIfNeedsAuthentication(err);
       return errorState(bugKey, err);
     }
   }

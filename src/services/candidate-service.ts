@@ -4,6 +4,7 @@ import {
   ApiError,
   NotVisibleError,
   TransientApiError,
+  rethrowIfNeedsAuthentication,
   type CandidateView,
   type JiraJsmPort,
 } from '../ports/jira-jsm';
@@ -136,6 +137,7 @@ export function createCandidateService(d: { port: JiraJsmPort }): {
         candidates,
       };
     } catch (err) {
+      rethrowIfNeedsAuthentication(err);
       return errorOutput(bugKey, err);
     }
   }

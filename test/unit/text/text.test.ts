@@ -81,6 +81,12 @@ describe('adfToPlainText', () => {
       expect(() => adfToPlainText(bad)).not.toThrow();
     expect(adfToPlainText(null)).toBe('');
   });
+  it('returns an empty string for malformed ADF without needing a catch', () => {
+    for (const bad of [null, undefined, 42, true, {}, [], { type: 'doc' }, { type: 'doc', content: 'x' }, { type: 'paragraph', content: null }])
+      expect(adfToPlainText(bad)).toBe('');
+    expect(adfToPlainText('plain text')).toBe('plain text');
+    expect(adfToPlainText({ type: 'doc', content: [null, 3, 'x', { type: 'paragraph', content: [{ type: 'text', text: 7 }] }] })).toBe('');
+  });
   it('stops at a depth limit instead of overflowing the stack', () => {
     let node: unknown = { type: 'text', text: 'deep' };
     for (let i = 0; i < 5000; i++) node = { type: 'mystery', content: [node] };

@@ -4,6 +4,7 @@ import {
   ApiError,
   NotVisibleError,
   TransientApiError,
+  rethrowIfNeedsAuthentication,
   type JiraJsmPort,
   type RequestView,
 } from '../ports/jira-jsm';
@@ -101,6 +102,7 @@ export function createLinkService(d: { port: JiraJsmPort }): {
           await port.createRelatesLink(bugKey, key);
           linked.push(key);
         } catch (err) {
+          rethrowIfNeedsAuthentication(err);
           if (err instanceof NotVisibleError) {
             rejected.push({ key, reason: 'not-found-or-not-visible' });
           } else {
@@ -110,6 +112,7 @@ export function createLinkService(d: { port: JiraJsmPort }): {
         }
       }
     } catch (err) {
+      rethrowIfNeedsAuthentication(err);
       const { code, status } = codeFor(err);
       logEvent('action.error', { code, status, issueKey: bugKey });
       return fail('error', code, linked);

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NEEDS_AUTHENTICATION_ERR } from '@forge/api/out/api/errors';
 import { InMemoryJiraJsm, type FakeIssue } from '../../src/adapters/fake/jira-jsm-fake';
 import { ApiError, NotVisibleError, TransientApiError } from '../../src/ports/jira-jsm';
 import { createImpactService } from '../../src/services/impact-service';
@@ -171,6 +172,20 @@ describe('errors are all-or-nothing (AC-44)', () => {
     const { port, service } = make();
     port.failNext('getBug', new Error('boom'));
     expect((await service.getPanel(BUG_KEY)).state).toBe('error');
+  });
+});
+
+describe('consent error (AC-66)', () => {
+  it('rejects with the same object from the first port call and from a later one, and logs nothing', async () => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const consent = new Error('needs authentication');
+    consent.name = NEEDS_AUTHENTICATION_ERR;
+    for (const method of ['getJsmStatus', 'getBug', 'getRequests']) {
+      const { port, service } = make();
+      port.failNext(method, consent);
+      await expect(service.getPanel(BUG_KEY)).rejects.toBe(consent);
+    }
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 

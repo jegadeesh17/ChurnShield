@@ -1,5 +1,5 @@
 import { route } from '@forge/api';
-import { ApiError, NotVisibleError, TransientApiError } from '../../ports/errors';
+import { ApiError, NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication } from '../../ports/errors';
 import type {
   CreatableProject,
   CreateBugInput,
@@ -37,7 +37,8 @@ async function readJson(response: { json(): Promise<unknown> }): Promise<JsonObj
   try {
     const body: unknown = await response.json();
     return Array.isArray(body) ? body : asObject(body);
-  } catch {
+  } catch (error) {
+    rethrowIfNeedsAuthentication(error);
     throw new TransientApiError('unreadable response');
   }
 }

@@ -1,5 +1,5 @@
 import { isIssueKey, redact } from '../domain/text';
-import { ApiError, NotVisibleError, TransientApiError, type JiraJsmPort } from '../ports/jira-jsm';
+import { ApiError, NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication, type JiraJsmPort } from '../ports/jira-jsm';
 import type { StatusCategory } from '../ports/types';
 import { logEvent, type ErrorCode } from '../shared/log';
 import { messageFor } from '../shared/messages';
@@ -61,6 +61,7 @@ export function createDraftContextService(d: { port: JiraJsmPort }): {
         updated: fields.updated,
       };
     } catch (err) {
+      rethrowIfNeedsAuthentication(err);
       return errorFor(bugKey, err);
     }
   }

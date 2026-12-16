@@ -1,5 +1,5 @@
 import type { DemoDataPort, SeedEvidence } from '../../ports/demo-data';
-import { NotVisibleError, TransientApiError, type JiraJsmPort, type ServiceDesk } from '../../ports/jira-jsm';
+import { NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication, type JiraJsmPort, type ServiceDesk } from '../../ports/jira-jsm';
 import {
   MESSAGES,
   NO_ENGINEERING_PROJECT,
@@ -309,6 +309,7 @@ export function createSeeder(d: SeederDeps): Seeder {
           await work(item);
           run.count++;
         } catch (error) {
+          rethrowIfNeedsAuthentication(error);
           run.failure ??= { error };
         }
       });
@@ -477,7 +478,8 @@ export function createSeeder(d: SeederDeps): Seeder {
           move(step.id, 'marked');
           move(step.id, 'done');
           count++;
-        } catch {
+        } catch (error) {
+          rethrowIfNeedsAuthentication(error);
           move(step.id, 'unresolved');
         }
         await persist();

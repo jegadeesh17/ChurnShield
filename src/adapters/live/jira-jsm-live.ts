@@ -2,7 +2,7 @@ import { route } from '@forge/api';
 import { SLA_CONCURRENCY } from '../../config';
 import { adfToPlainText } from '../../domain/text';
 import { mapWithConcurrency } from '../../shared/concurrency';
-import { NotVisibleError, TransientApiError } from '../../ports/errors';
+import { NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication } from '../../ports/errors';
 import type {
   BugView,
   CandidateView,
@@ -41,7 +41,8 @@ const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : [
 async function readJson(response: { json(): Promise<unknown> }): Promise<unknown> {
   try {
     return await response.json();
-  } catch {
+  } catch (error) {
+    rethrowIfNeedsAuthentication(error);
     throw new TransientApiError('unreadable response');
   }
 }
