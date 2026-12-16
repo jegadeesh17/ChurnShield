@@ -199,13 +199,6 @@ export function runDemoDataContract(
       expect(await port.listOrganizations()).toEqual([second]);
     });
 
-    test(['createRequest', 'addPublicComment'], 'addPublicComment succeeds on a request and throws NotVisibleError on an unknown key', async () => {
-      const port = fresh();
-      const key = await newRequest(port);
-      await expect(port.addPublicComment(key, 'Thanks, we are investigating.')).resolves.toBeUndefined();
-      await expect(port.addPublicComment('SUP-9999', 'x')).rejects.toBeInstanceOf(NotVisibleError);
-    });
-
     test(['createRequest', 'moveToWaitingForCustomer'], 'moveToWaitingForCustomer reports whether the transition was available', async () => {
       const port = fresh();
       const key = await newRequest(port);

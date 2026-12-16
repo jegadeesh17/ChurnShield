@@ -49,13 +49,12 @@ describe('in-memory fake demo-data specifics', () => {
     const key = await request(fake);
     const org = await fake.createOrganization('Org [demo]', '1');
     await fake.setSeedMarkers(key, { seedId: 's', itemId: 'U1', organizationId: org.id });
-    await fake.addPublicComment(key, 'hello');
     await fake.createRelatesLink(bug, key);
     await fake.deleteIssue(key);
     await fake.deleteOrganization(org.id);
     expect(fake.writeLog.map((w) => w.method)).toEqual([
       'createBug', 'createRequest', 'createOrganization', 'setSeedMarkers',
-      'addPublicComment', 'createRelatesLink', 'deleteIssue', 'deleteOrganization',
+      'createRelatesLink', 'deleteIssue', 'deleteOrganization',
     ]);
   });
 

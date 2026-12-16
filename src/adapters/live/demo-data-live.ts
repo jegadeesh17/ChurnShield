@@ -357,10 +357,6 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     return { id, name };
   }
 
-  async addPublicComment(requestKey: string, body: string): Promise<void> {
-    await request(route`/rest/servicedeskapi/request/${requestKey}/comment`, post({ body, public: true }));
-  }
-
   async moveToWaitingForCustomer(requestKey: string): Promise<boolean> {
     const response = await request(route`/rest/servicedeskapi/request/${requestKey}/transition`, {
       headers: JSON_HEADERS,

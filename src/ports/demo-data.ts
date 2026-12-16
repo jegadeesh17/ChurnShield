@@ -88,7 +88,6 @@ export interface DemoDataPort {
   createOrganization(name: string, serviceDeskId: string): Promise<OrganizationRef>;
   countOrganizationUsers(organizationId: string): Promise<number>;
   deleteOrganization(organizationId: string): Promise<void>;
-  addPublicComment(requestKey: string, body: string): Promise<void>;
   /** False when the request has no "Waiting for customer" transition. */
   moveToWaitingForCustomer(requestKey: string): Promise<boolean>;
   /** Throws NotVisibleError for an unknown key. */

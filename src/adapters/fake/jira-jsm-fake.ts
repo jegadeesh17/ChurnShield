@@ -494,12 +494,6 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     if (!this.organizations.delete(organizationId)) throw new NotVisibleError();
     this.writeLog.push({ method: 'deleteOrganization', id: organizationId });
   }
-  async addPublicComment(requestKey: string, body: string): Promise<void> {
-    this.enter('addPublicComment');
-    if (!this.isVisible(requestKey)) throw new NotVisibleError();
-    this.comments.push({ key: requestKey, body });
-    this.writeLog.push({ method: 'addPublicComment', key: requestKey });
-  }
   async moveToWaitingForCustomer(requestKey: string): Promise<boolean> {
     this.enter('moveToWaitingForCustomer');
     if (!this.isVisible(requestKey)) throw new NotVisibleError();

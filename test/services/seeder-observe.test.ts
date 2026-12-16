@@ -50,7 +50,6 @@ describe('seeder SLA shaping', () => {
     const u5 = ledger?.items.U5?.key as string;
     expect(u5).toBe('ITS-5');
     expect(fake.comments).toEqual([]);
-    expect(count(fake, 'addPublicComment')).toBe(0);
     expect(fake.writeLog.filter((w) => w.method === 'moveToWaitingForCustomer').map((w) => w.key)).toEqual([u5]);
     expect(fake.issues.get(u5)?.sla).toEqual({ kind: 'paused' });
     const shaping = Object.entries(ledger?.items ?? {}).filter(([, i]) => i.kind === 'shaping');

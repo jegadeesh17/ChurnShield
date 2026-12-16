@@ -163,7 +163,6 @@ describe('demo story load', () => {
     const ledger = (await loadLedger(s.store)) as SeedLedger;
     expect(ledger.items.U5?.key).toBe('ITS-5');
     expect(s.fake.writeLog.filter((w) => w.method === 'moveToWaitingForCustomer').map((w) => w.key)).toEqual(['ITS-5']);
-    expect(s.fake.writeLog.filter((w) => w.method === 'addPublicComment')).toEqual([]);
     expect(s.fake.comments).toEqual([]);
     expect(Object.keys(ledger.items).filter((id) => ledger.items[id]?.kind === 'shaping')).toEqual(['shape:waiting:U5']);
     expect(s.fake.issues.get('ITS-5')?.sla).toEqual({ kind: 'paused' });

@@ -324,7 +324,6 @@ describe('live DemoDataPort runs as the current user (AC-51)', () => {
     const org = await live.createOrganization('Acme Analytics [demo]', SERVICE_DESK_ID);
     await live.findOrganizationByName('Acme Analytics [demo]');
     await live.setSeedMarkers(key, { seedId: 's1', itemId: 'U1', organizationId: org.id });
-    await live.addPublicComment(key, 'Thanks, we are investigating.');
     await live.moveToWaitingForCustomer(key);
     await live.readSeedEvidence(key);
     await live.findBySeedLabel();
@@ -684,14 +683,6 @@ describe('writes', () => {
     );
   });
 
-  it('addPublicComment posts a public comment and maps an unknown request to NotVisibleError', async () => {
-    const { live, calls } = makeLive();
-    const key = await seedRequest(live);
-    await live.addPublicComment(key, 'Thanks, we are investigating.');
-    expect(calls.at(-1)?.body).toEqual({ body: 'Thanks, we are investigating.', public: true });
-    await expect(live.addPublicComment('SUP-9999', 'x')).rejects.toBeInstanceOf(NotVisibleError);
-  });
-
   it('moveToWaitingForCustomer returns false and posts nothing when the transition is absent', async () => {
     const { live, calls } = makeLive();
     const key = await seedRequest(live);
@@ -711,7 +702,7 @@ describe('writes', () => {
   it('maps a rejected write to ApiError with the status', async () => {
     hoisted.requestJira.mockResolvedValue(json({ message: 'jane@example.com' }, 400));
     const live = new LiveDemoData({ store: new MemoryStore(), clock: () => 0 });
-    const error = await live.addPublicComment('SUP-1', 'x').catch((e: unknown) => e);
+    const error = await live.createOrganization('Acme [demo]', '1').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).message).not.toContain('jane');
   });

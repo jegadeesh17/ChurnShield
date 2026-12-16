@@ -48,7 +48,6 @@ const PORT_METHODS: readonly (keyof JiraJsmPort | keyof DemoDataPort)[] = [
   'createOrganization',
   'countOrganizationUsers',
   'deleteOrganization',
-  'addPublicComment',
   'moveToWaitingForCustomer',
   'deleteIssue',
 ];
