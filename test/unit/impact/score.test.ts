@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeImpact, NEAR_BREACH_THRESHOLD_MS } from '../../../src/domain/impact';
+import { computeImpact, LEVEL_MIN_SCORE, NEAR_BREACH_THRESHOLD_MS, SCORE_WEIGHTS } from '../../../src/domain/impact';
 import type { ImpactRequest, Organization, SlaSnapshot, StatusCategory } from '../../../src/domain/impact';
 
 const NOW = Date.UTC(2026, 11, 15, 10, 0, 0);
@@ -208,5 +208,41 @@ describe('worked example', () => {
     expect(r.score).toBe(12);
     expect(r.level).toBe('Critical');
     expect(r.mismatch).toBe(true);
+  });
+});
+
+describe('exported score weights and level thresholds', () => {
+  it('exports the weights and thresholds with their exact values (RC-04)', () => {
+    expect(SCORE_WEIGHTS).toEqual({ openRequest: 1, breached: 3, nearBreach: 2, organization: 2 });
+    expect(LEVEL_MIN_SCORE).toEqual({ Low: 1, Medium: 4, High: 8, Critical: 12 });
+  });
+
+  it('keeps the exported values frozen so they cannot be changed at run time', () => {
+    expect(Object.isFrozen(SCORE_WEIGHTS)).toBe(true);
+    expect(Object.isFrozen(LEVEL_MIN_SCORE)).toBe(true);
+  });
+
+  it('derives the score from the exported weights (RC-04)', () => {
+    const r = run([
+      req('SUP-1', { sla: { kind: 'breached' }, orgs: [org('a')] }),
+      req('SUP-2', { sla: running(H), orgs: [org('b')] }),
+    ]);
+    expect(r.score).toBe(
+      2 * SCORE_WEIGHTS.openRequest + SCORE_WEIGHTS.breached + SCORE_WEIGHTS.nearBreach + 2 * SCORE_WEIGHTS.organization,
+    );
+  });
+
+  it('puts each level boundary exactly at its exported minimum score (RC-04)', () => {
+    const levels = ['Low', 'Medium', 'High', 'Critical'] as const;
+    for (const level of levels) {
+      const min = LEVEL_MIN_SCORE[level];
+      expect(run(Array.from({ length: min }, (_, i) => req(`SUP-${i + 1}`))).level).toBe(level);
+      const below = run(Array.from({ length: min - 1 }, (_, i) => req(`SUP-${i + 1}`))).level;
+      expect(below).not.toBe(level);
+    }
+  });
+
+  it('returns None for an empty request list whatever the thresholds are', () => {
+    expect(run([]).level).toBe('None');
   });
 });

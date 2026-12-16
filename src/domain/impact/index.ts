@@ -1,4 +1,4 @@
-export { computeImpact, NEAR_BREACH_THRESHOLD_MS } from './score';
+export { computeImpact, LEVEL_MIN_SCORE, NEAR_BREACH_THRESHOLD_MS, SCORE_WEIGHTS } from './score';
 export { levelForPriority } from './priority';
 export type {
   ImpactInput,

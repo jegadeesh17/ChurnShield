@@ -10,11 +10,25 @@ import type {
 
 export const NEAR_BREACH_THRESHOLD_MS = 4 * 60 * 60 * 1000;
 
+export const SCORE_WEIGHTS = Object.freeze({
+  openRequest: 1,
+  breached: 3,
+  nearBreach: 2,
+  organization: 2,
+} as const);
+
+export const LEVEL_MIN_SCORE = Object.freeze({
+  Low: 1,
+  Medium: 4,
+  High: 8,
+  Critical: 12,
+} as const);
+
 function levelForScore(score: number, openCount: number): ImpactLevel {
   if (openCount === 0) return 'None';
-  if (score >= 12) return 'Critical';
-  if (score >= 8) return 'High';
-  if (score >= 4) return 'Medium';
+  if (score >= LEVEL_MIN_SCORE.Critical) return 'Critical';
+  if (score >= LEVEL_MIN_SCORE.High) return 'High';
+  if (score >= LEVEL_MIN_SCORE.Medium) return 'Medium';
   return 'Low';
 }
 
@@ -25,15 +39,15 @@ function classify(
   const sla = req.sla;
   switch (sla.kind) {
     case 'breached':
-      return { label: 'breached', points: 3, remainingMs: null };
+      return { label: 'breached', points: SCORE_WEIGHTS.breached, remainingMs: null };
     case 'paused':
       return { label: 'paused', points: 0, remainingMs: null };
     case 'none':
       return { label: 'no SLA', points: 0, remainingMs: null };
     case 'running': {
       const remaining = sla.breachAtMs - evaluatedAtMs;
-      if (remaining <= 0) return { label: 'breached', points: 3, remainingMs: null };
-      if (remaining <= NEAR_BREACH_THRESHOLD_MS) return { label: 'near breach', points: 2, remainingMs: remaining };
+      if (remaining <= 0) return { label: 'breached', points: SCORE_WEIGHTS.breached, remainingMs: null };
+      if (remaining <= NEAR_BREACH_THRESHOLD_MS) return { label: 'near breach', points: SCORE_WEIGHTS.nearBreach, remainingMs: remaining };
       return { label: 'on track', points: 0, remainingMs: remaining };
     }
   }
@@ -111,7 +125,8 @@ export function computeImpact(input: ImpactInput): ImpactResult {
 
   const openCount = open.length;
   const distinctOrganizationCount = orgs.size;
-  const score = openCount + slaPoints + distinctOrganizationCount * 2;
+  const score =
+    openCount * SCORE_WEIGHTS.openRequest + slaPoints + distinctOrganizationCount * SCORE_WEIGHTS.organization;
   const level = levelForScore(score, openCount);
   const impliedLevel = levelForPriority(input.bugPriorityName);
   const priorityRecognised = impliedLevel !== null;
