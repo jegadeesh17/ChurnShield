@@ -78,7 +78,7 @@ export function createImpactService(d: { port: JiraJsmPort; clock: () => number 
 
   async function observeRequests(requestKeys: readonly string[]): Promise<ImpactResult> {
     const { requests } = requestKeys.length === 0 ? { requests: [] } : await evaluate(requestKeys);
-    return computeImpact({ evaluatedAtMs: clock(), bugPriorityName: null, requests });
+    return computeImpact({ evaluatedAtMs: clock(), bugPriorityName: null, bugPriorityId: null, requests });
   }
 
   async function getPanel(bugKey: string): Promise<PanelResult> {
@@ -97,7 +97,7 @@ export function createImpactService(d: { port: JiraJsmPort; clock: () => number 
       const { requests, truncated } = await evaluate(bug.linkedIssueKeys);
 
       const evaluatedAtMs = clock();
-      const impact = computeImpact({ evaluatedAtMs, bugPriorityName: bug.priorityName, requests });
+      const impact = computeImpact({ evaluatedAtMs, bugPriorityName: bug.priorityName, bugPriorityId: bug.priorityId, requests });
       return {
         state: 'ok',
         bugKey,

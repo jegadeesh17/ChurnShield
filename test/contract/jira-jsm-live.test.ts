@@ -55,12 +55,19 @@ function jiraFromScenario(
       .map((l) => ({ ...linkTemplate, outwardIssue: undefined, inwardIssue: { id: '1', key: l.from } })),
   ];
 
+  const STANDARD_PRIORITIES = ['highest', 'high', 'medium', 'low', 'lowest'];
+  const priorityIdOf = (issue: FakeIssue): string | undefined => {
+    if (issue.priorityId !== undefined) return issue.priorityId ?? undefined;
+    const index = STANDARD_PRIORITIES.indexOf((issue.priorityName ?? '').toLowerCase());
+    return index === -1 ? undefined : String(index + 1);
+  };
+
   const issueBody = (issue: FakeIssue, wanted: string[]): unknown => {
     const project = data.projects.find((p) => p.key === issue.projectKey);
     const requestTemplate = requestFixture.issues[0];
     const all: Record<string, unknown> = {
       summary: issue.summary,
-      priority: issue.priorityName ? { id: '3', name: issue.priorityName } : null,
+      priority: issue.priorityName ? { id: priorityIdOf(issue), name: issue.priorityName } : null,
       project: { key: issue.projectKey, name: project?.name ?? '', projectTypeKey: project?.type ?? 'software' },
       issuelinks: linksOf(issue.key),
       status: {
@@ -441,6 +448,57 @@ describe('live adapter runs as the current user (AC-51)', () => {
     );
     const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
     expect([...(await live.getBug(BUG_KEY)).linkedIssueKeys].sort()).toEqual(['SUP-1', 'SUP-2']);
+  });
+
+  describe('getBug priority id (AC-71, AC-72)', () => {
+    const bugWithPriority = (priority: unknown) => ({
+      ...bugFixture,
+      fields: { ...bugFixture.fields, priority },
+    });
+    const read = async (body: unknown) => {
+      hoisted.requestJira.mockResolvedValueOnce(json(body));
+      return new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 }).getBug('PLAT-2');
+    };
+
+    it('returns the id from fields.priority.id in the recorded issue', async () => {
+      expect(await read(bugFixture)).toMatchObject({ priorityName: 'Medium', priorityId: '3' });
+    });
+
+    it('returns a translated name with its system id', async () => {
+      expect(await read(bugWithPriority({ id: '4', name: 'Niedrig' }))).toMatchObject({
+        priorityName: 'Niedrig',
+        priorityId: '4',
+      });
+    });
+
+    it('returns a custom priority id unchanged', async () => {
+      expect(await read(bugWithPriority({ id: '10001', name: 'P3' }))).toMatchObject({
+        priorityName: 'P3',
+        priorityId: '10001',
+      });
+    });
+
+    it('reads a numeric id as a string', async () => {
+      expect((await read(bugWithPriority({ id: 4, name: 'Niedrig' }))).priorityId).toBe('4');
+    });
+
+    it('tolerates a priority with no id', async () => {
+      expect(await read(bugWithPriority({ name: 'Medium' }))).toMatchObject({ priorityName: 'Medium', priorityId: null });
+    });
+
+    it('tolerates an id that is not a string or number', async () => {
+      expect((await read(bugWithPriority({ id: { x: 1 }, name: 'Medium' }))).priorityId).toBeNull();
+    });
+
+    it('returns null name and id when the priority is null or absent', async () => {
+      expect(await read(bugWithPriority(null))).toMatchObject({ priorityName: null, priorityId: null });
+      const fieldsWithoutPriority: Record<string, unknown> = { ...bugFixture.fields };
+      delete fieldsWithoutPriority.priority;
+      expect(await read({ ...bugFixture, fields: fieldsWithoutPriority })).toMatchObject({
+        priorityName: null,
+        priorityId: null,
+      });
+    });
   });
 });
 

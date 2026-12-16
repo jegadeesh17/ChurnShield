@@ -36,6 +36,8 @@ interface JsonObject {
 const asObject = (value: unknown): JsonObject =>
   typeof value === 'object' && value !== null ? (value as JsonObject) : {};
 const asString = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const asId = (value: unknown): string | null =>
+  typeof value === 'string' || typeof value === 'number' ? String(value) : null;
 const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
 async function readJson(response: { json(): Promise<unknown> }): Promise<unknown> {
@@ -139,6 +141,7 @@ export class LiveJiraJsm implements JiraJsmPort {
       key: asString(body.key) ?? key,
       summary: asString(fields.summary) ?? '',
       priorityName: asString(asObject(fields.priority).name),
+      priorityId: asId(asObject(fields.priority).id),
       projectType: asString(asObject(fields.project).projectTypeKey) ?? '',
       linkedIssueKeys,
     };

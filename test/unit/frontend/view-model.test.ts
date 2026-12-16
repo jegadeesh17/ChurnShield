@@ -22,11 +22,16 @@ const req = (key: string, extra: Partial<ImpactRequest> = {}): ImpactRequest => 
   ...extra,
 });
 
-const ok = (requests: ImpactRequest[], priority: string | null = 'Low', truncated = false): PanelResult => ({
+const ok = (
+  requests: ImpactRequest[],
+  priority: string | null = 'Low',
+  truncated = false,
+  priorityId: string | null = null,
+): PanelResult => ({
   state: 'ok',
   bugKey: 'ENG-1',
   priorityName: priority,
-  impact: computeImpact({ evaluatedAtMs: NOW, bugPriorityName: priority, requests }),
+  impact: computeImpact({ evaluatedAtMs: NOW, bugPriorityName: priority, bugPriorityId: priorityId, requests }),
   evaluatedAt: new Date(NOW).toISOString(),
   truncated,
 });
@@ -100,6 +105,22 @@ describe('panel view model', () => {
     expect(v.priorityNote).toBe("Priority 'Urgent' is not recognised, so no mismatch check was made.");
     expect(v.showMismatch).toBe(false);
     expect(v.impactLevel).toBe('Low');
+  });
+
+  it('warns about a mismatch for a translated priority recognised by its system id, with no note (AC-71)', () => {
+    const many = Array.from({ length: 4 }, (_, i) =>
+      req(`SUP-${i + 1}`, { organizations: [{ id: `o${i}`, name: `Org ${i}` }] }),
+    );
+    const v = okView(ok(many, 'Niedrig', false, '4'));
+    expect(v.showMismatch).toBe(true);
+    expect(v.mismatchLine).toBe('Jira priority Niedrig suggests Low impact; customer impact is Critical.');
+    expect(v.priorityNote).toBeNull();
+  });
+
+  it('shows the not-recognised note for a custom priority id (AC-72)', () => {
+    const v = okView(ok([req('SUP-1')], 'P3', false, '10001'));
+    expect(v.showMismatch).toBe(false);
+    expect(v.priorityNote).toBe("Priority 'P3' is not recognised, so no mismatch check was made.");
   });
 
   it('has no priority note for a recognised priority', () => {

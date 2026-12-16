@@ -36,14 +36,21 @@ const req = (key: string, extra: Partial<ImpactRequest> = {}): ImpactRequest => 
 
 const org = (n: number) => ({ id: `org-${n}`, name: `Org ${n}` });
 
-const impactOf = (requests: ImpactRequest[], priority: string | null = 'Low'): ImpactResult =>
-  computeImpact({ evaluatedAtMs: NOW, bugPriorityName: priority, requests });
+const impactOf = (
+  requests: ImpactRequest[],
+  priority: string | null = 'Low',
+  priorityId: string | null = null,
+): ImpactResult => computeImpact({ evaluatedAtMs: NOW, bugPriorityName: priority, bugPriorityId: priorityId, requests });
 
-const okResult = (requests: ImpactRequest[], priority: string | null = 'Low'): PanelResult => ({
+const okResult = (
+  requests: ImpactRequest[],
+  priority: string | null = 'Low',
+  priorityId: string | null = null,
+): PanelResult => ({
   state: 'ok',
   bugKey: 'ENG-1',
   priorityName: priority,
-  impact: impactOf(requests, priority),
+  impact: impactOf(requests, priority, priorityId),
   evaluatedAt: new Date(NOW).toISOString(),
   truncated: false,
 });
@@ -336,6 +343,22 @@ describe('explainImpact: mismatch sentence (AC-65)', () => {
     const impact = impactOf(demoRequests(), 'Urgent');
     expect(impact.priorityRecognised).toBe(false);
     const e = explainImpact(impact, 'Urgent');
+    expect(e.why).toContain('Why Critical:');
+    expect(e.mismatchLine).toBeNull();
+  });
+
+  it('states the mismatch with the level the system id implies for a translated priority (AC-71)', () => {
+    const impact = impactOf(demoRequests(), 'Niedrig', '4');
+    expect(impact.impliedLevel).toBe('Low');
+    expect(impact.mismatch).toBe(true);
+    const e = explainImpact(impact, 'Niedrig');
+    expect(e.why).toContain('Why Critical:');
+    expect(e.mismatchLine).toBe('Jira priority Niedrig suggests Low impact; customer impact is Critical.');
+  });
+
+  it('shows no mismatch line for a custom priority id (AC-72)', () => {
+    const impact = impactOf(demoRequests(), 'P3', '10001');
+    const e = explainImpact(impact, 'P3');
     expect(e.why).toContain('Why Critical:');
     expect(e.mismatchLine).toBeNull();
   });

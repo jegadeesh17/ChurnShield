@@ -128,7 +128,7 @@ export function computeImpact(input: ImpactInput): ImpactResult {
   const score =
     openCount * SCORE_WEIGHTS.openRequest + slaPoints + distinctOrganizationCount * SCORE_WEIGHTS.organization;
   const level = levelForScore(score, openCount);
-  const impliedLevel = levelForPriority(input.bugPriorityName);
+  const impliedLevel = levelForPriority(input.bugPriorityName, input.bugPriorityId);
   const priorityRecognised = impliedLevel !== null;
   const mismatch = impliedLevel !== null && rank(level) > rank(impliedLevel);
 

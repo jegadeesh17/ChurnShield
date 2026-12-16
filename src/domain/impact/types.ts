@@ -22,6 +22,7 @@ export interface ImpactRequest {
 export interface ImpactInput {
   evaluatedAtMs: number;
   bugPriorityName: string | null;
+  bugPriorityId: string | null;
   requests: readonly ImpactRequest[];
 }
 

@@ -12,8 +12,8 @@ function req(
 ): ImpactRequest {
   return { key, statusCategory: opts.status ?? 'new', sla: opts.sla ?? none, organizations: opts.orgs ?? [] };
 }
-const run = (requests: ImpactRequest[], bugPriorityName: string | null = 'Low') =>
-  computeImpact({ evaluatedAtMs: NOW, bugPriorityName, requests });
+const run = (requests: ImpactRequest[], bugPriorityName: string | null = 'Low', bugPriorityId: string | null = null) =>
+  computeImpact({ evaluatedAtMs: NOW, bugPriorityName, bugPriorityId, requests });
 const running = (ms: number): SlaSnapshot => ({ kind: 'running', breachAtMs: NOW + ms });
 const org = (id: string, name = `Org ${id}`): Organization => ({ id, name });
 

@@ -12,6 +12,7 @@ export interface BugView {
   key: string;
   summary: string;
   priorityName: string | null;
+  priorityId: string | null;
   projectType: string;
   linkedIssueKeys: string[]; // every link type, both directions
 }

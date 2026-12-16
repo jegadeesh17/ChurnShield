@@ -68,6 +68,56 @@ describe('figures', () => {
     expect(r.impact.mismatch).toBe(true);
   });
 
+  describe('priority recognised by name, then by system id (AC-10, AC-71, AC-72)', () => {
+    const withPriority = (priorityName: string | null, priorityId?: string | null) => {
+      const data = structuredClone(SCENARIOS['three-linked']);
+      const bug = data.issues.find((i) => i.key === BUG_KEY)!;
+      bug.priorityName = priorityName;
+      if (priorityId !== undefined) bug.priorityId = priorityId;
+      return make(data);
+    };
+
+    it("shows a mismatch for a translated Low priority ('Niedrig', id 4)", async () => {
+      const r = await ok(withPriority('Niedrig', '4').service);
+      expect(r.priorityName).toBe('Niedrig');
+      expect(r.impact.impliedLevel).toBe('Low');
+      expect(r.impact.priorityRecognised).toBe(true);
+      expect(r.impact.mismatch).toBe(true);
+    });
+
+    it("recognises a translated Highest priority ('Höchste', id 1) with no mismatch", async () => {
+      const r = await ok(withPriority('Höchste', '1').service);
+      expect(r.impact.impliedLevel).toBe('Critical');
+      expect(r.impact.mismatch).toBe(false);
+    });
+
+    it("does not recognise a custom priority ('P3', id 10001) and makes no mismatch check", async () => {
+      const r = await ok(withPriority('P3', '10001').service);
+      expect(r.impact.level).toBe('Critical');
+      expect(r.impact.priorityRecognised).toBe(false);
+      expect(r.impact.mismatch).toBe(false);
+    });
+
+    it('does not recognise a priority with no name and no id', async () => {
+      const r = await ok(withPriority(null).service);
+      expect(r.priorityName).toBeNull();
+      expect(r.impact.priorityRecognised).toBe(false);
+      expect(r.impact.mismatch).toBe(false);
+    });
+
+    it('lets the standard English name win over a conflicting id', async () => {
+      const r = await ok(withPriority('Low', '1').service);
+      expect(r.impact.impliedLevel).toBe('Low');
+      expect(r.impact.mismatch).toBe(true);
+    });
+
+    it('derives the id of a standard priority when the site gives none (standard names behave as before)', async () => {
+      const r = await ok(withPriority('Critical').service);
+      expect(r.impact.impliedLevel).toBe('Critical');
+      expect(r.impact.mismatch).toBe(false);
+    });
+  });
+
   it('lists organizations and the request with none (AC-29, AC-30)', async () => {
     const data = structuredClone(SCENARIOS['three-linked']);
     data.issues.find((i) => i.key === 'SUP-1')!.organizations = [{ id: 'a', name: 'Acme' }];

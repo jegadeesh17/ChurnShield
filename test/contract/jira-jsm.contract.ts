@@ -28,6 +28,7 @@ export function runJiraJsmContract(
       const bug = await makePort('three-linked').getBug(BUG_KEY);
       expect(bug.key).toBe(BUG_KEY);
       expect(bug.priorityName).toBe('Low');
+      expect(bug.priorityId).toBe('4');
       expect(bug.projectType).toBe('software');
       expect([...bug.linkedIssueKeys].sort()).toEqual(['SUP-1', 'SUP-2', 'SUP-3']);
     });

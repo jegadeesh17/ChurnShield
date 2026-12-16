@@ -38,6 +38,8 @@ export interface FakeIssue {
   statusName?: string;
   statusCategory?: StatusCategory;
   priorityName?: string | null;
+  /** Priority id as Jira returns it. When left out it is the 1-based position of the priority name in `priorities`, or null. */
+  priorityId?: string | null;
   reporterDisplayName?: string | null;
   reporterAccountId?: string | null;
   organizations?: Organization[];
@@ -63,7 +65,10 @@ export interface FakeData {
 
 export type FakeWrite = { method: string; [field: string]: unknown };
 
-export type StoredIssue = Required<Omit<FakeIssue, 'description'>> & { description: string };
+export type StoredIssue = Required<Omit<FakeIssue, 'description' | 'priorityId'>> & {
+  description: string;
+  priorityId?: string | null;
+};
 
 export const FAKE_NOW_MS = Date.UTC(2026, 11, 15, 10, 0, 0);
 
@@ -128,6 +133,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       statusName: i.statusName ?? 'Open',
       statusCategory: i.statusCategory ?? 'new',
       priorityName: i.priorityName ?? null,
+      priorityId: i.priorityId,
       reporterDisplayName: i.reporterDisplayName ?? null,
       reporterAccountId: i.reporterAccountId ?? null,
       organizations: i.organizations ?? [],
@@ -183,6 +189,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       key,
       summary: issue.summary,
       priorityName: issue.priorityName,
+      priorityId: issue.priorityId !== undefined ? issue.priorityId : this.standardPriorityId(issue.priorityName),
       projectType: this.projects.get(issue.projectKey)?.type ?? 'software',
       linkedIssueKeys: this.linkedKeys(key),
     };
@@ -305,6 +312,11 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     }
     return null;
   }
+  private standardPriorityId(name: string | null): string | null {
+    if (name === null) return null;
+    const index = this.priorities.findIndex((p) => p.toLowerCase() === name.toLowerCase());
+    return index === -1 ? null : String(index + 1);
+  }
   /** Priority ids are the 1-based positions in `priorities`, as on a standard site. */
   async findPriorityId(name: string): Promise<string | null> {
     this.enter('findPriorityId');
@@ -318,6 +330,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     const name = this.priorities[Number(priorityId) - 1];
     if (this.rejectPriorityEdit || name === undefined) throw new ApiError(400);
     issue.priorityName = name;
+    issue.priorityId = priorityId;
     this.writeLog.push({ method: 'setPriority', key, priorityId });
   }
   async createBug(input: CreateBugInput): Promise<string> {
