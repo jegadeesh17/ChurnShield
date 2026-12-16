@@ -724,11 +724,79 @@ describe('getRequests reads with bulk fetch', () => {
     ]);
   });
 
-  it('keeps the existing error mapping for a non-2xx bulk response', async () => {
-    await expect(liveWith(() => json({}, 403)).getRequests(['ITS-1'])).rejects.toBeInstanceOf(NotVisibleError);
-    await expect(liveWith(() => json({}, 404)).getRequests(['ITS-1'])).rejects.toBeInstanceOf(NotVisibleError);
+  /** Bulk fetch answers `bulkStatus` as a whole; a single-issue read answers from `single`. Returns the single-issue paths asked. */
+  const liveWithSingles = (
+    bulkStatus: number,
+    single: (key: string) => Response | Promise<Response>,
+  ): { live: LiveJiraJsm; singlePaths: string[] } => {
+    const singlePaths: string[] = [];
+    hoisted.requestJira.mockImplementation(async (path: Route) => {
+      if (path.value === '/rest/api/3/field') return json(fieldList);
+      if (path.value === '/rest/api/3/issue/bulkfetch') return json({}, bulkStatus);
+      const m = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\?fields=(.*)$/.exec(path.value);
+      if (!m) return json({}, 404);
+      singlePaths.push(path.value);
+      return single(m[1]);
+    });
+    return { live: new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 }), singlePaths };
+  };
+
+  it.each([400, 403, 404])('AC-11: a whole-call bulk %i falls back to one read per key and drops unreadable keys', async (status) => {
+    const { live, singlePaths } = liveWithSingles(status, (key) =>
+      key === 'ITS-2' ? json({}, 403) : key === 'ITS-3' ? json({}, 404) : json(fixtureIssue(key)),
+    );
+    const views = await live.getRequests(['ITS-1', 'ITS-2', 'ITS-3', 'ITS-4']);
+    expect(views.map((v) => v.key)).toEqual(['ITS-1', 'ITS-4']);
+    expect(singlePaths).toHaveLength(4);
+    expect(decodeURIComponent(singlePaths[0])).toBe(`/rest/api/3/issue/ITS-1?fields=status,project,reporter,${ORG_FIELD}`);
+    expect(views[0].isServiceRequest).toBe(true);
+  });
+
+  it('AC-11: the per-key fallback reads at most 5 keys at once', async () => {
+    let running = 0;
+    let peak = 0;
+    const { live } = liveWithSingles(403, async (key) => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      return json(fixtureIssue(key));
+    });
+    expect(await live.getRequests(keysUpTo(20))).toHaveLength(20);
+    expect(peak).toBe(5);
+  });
+
+  it('AC-11: only the chunk whose bulk call failed is read key by key', async () => {
+    let bulk = 0;
+    const singles: string[] = [];
+    hoisted.requestJira.mockImplementation(async (path: Route, init?: { body?: string }) => {
+      if (path.value === '/rest/api/3/field') return json(fieldList);
+      if (path.value === '/rest/api/3/issue/bulkfetch') {
+        const keys = (JSON.parse(init?.body ?? '{}') as { issueIdsOrKeys: string[] }).issueIdsOrKeys;
+        return ++bulk === 1 ? allFound(keys) : json({}, 403);
+      }
+      const key = /issue\/([A-Z]+-\d+)\?/.exec(path.value)?.[1] ?? '';
+      singles.push(key);
+      return json(fixtureIssue(key));
+    });
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    expect(await live.getRequests(keysUpTo(102))).toHaveLength(102);
+    expect(singles).toEqual(['SUP-101', 'SUP-102']);
+  });
+
+  it('keeps the error mapping for a bulk 5xx, and a per-key error other than 403 or 404 still fails the read', async () => {
     await expect(liveWith(() => json({}, 503)).getRequests(['ITS-1'])).rejects.toBeInstanceOf(TransientApiError);
-    await expect(liveWith(() => json({}, 400)).getRequests(['ITS-1'])).rejects.toBeInstanceOf(ApiError);
+    await expect(liveWithSingles(400, () => json({}, 503)).live.getRequests(['ITS-1'])).rejects.toBeInstanceOf(TransientApiError);
+    await expect(liveWithSingles(400, () => json({}, 400)).live.getRequests(['ITS-1'])).rejects.toBeInstanceOf(ApiError);
+    await expect(liveWithSingles(403, () => json({}, 403)).live.getRequests(['ITS-1'])).resolves.toEqual([]);
+  });
+
+  it('passes the consent error through from a per-key read unchanged', async () => {
+    const consent = Object.assign(new Error('consent'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+    const { live } = liveWithSingles(403, () => {
+      throw consent;
+    });
+    await expect(live.getRequests(['ITS-1'])).rejects.toBe(consent);
   });
 
   it('fails the whole read when a later batch fails, and passes the consent error through', async () => {

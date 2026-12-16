@@ -5,7 +5,7 @@ import { DATASET, type SeedItemSpec } from '../../src/services/seeder/dataset';
 import { LOCK_TTL_MS, acquireLock, loadLedger, releaseLock } from '../../src/services/seeder/ledger';
 import { createSeeder, type SeedProgress, type SeedTarget } from '../../src/services/seeder/seeder';
 import { SEED_BUSY, SEED_LOADED, SEED_LOADED_WITH_UNRESOLVED } from '../../src/shared/messages';
-import { LOCK_RELEASE_MARGIN_MS } from '../../src/config';
+import { LOCK_PLATFORM_TTL_SECONDS, LOCK_RELEASE_MARGIN_MS } from '../../src/config';
 import { MemoryStore, SEED_LOCK_CLAIM_PREFIX, SEED_LOCK_KEY, type KeyValueStore } from '../../src/storage/kv';
 
 const TARGET: SeedTarget = { serviceDeskId: '1', engineeringProjectKey: 'PLAT' };
@@ -280,6 +280,25 @@ describe('demo data lock', () => {
     await acquireLock(store, 'a', NOW);
     expect(await acquireLock(store, 'b', NOW + LOCK_TTL_MS - 1)).toBe(false);
     expect(await store.get(SEED_LOCK_KEY)).toEqual(lockValue('a', NOW + LOCK_TTL_MS));
+  });
+
+  it('AC-79: the lock key lives on the platform for twice the in-code expiry, on create and on takeover', async () => {
+    const ttls: (number | undefined)[] = [];
+    class SpyStore extends MemoryStore {
+      override async setIfAbsent<T>(key: string, value: T, opts?: { ttlSeconds?: number }): Promise<boolean> {
+        if (key === SEED_LOCK_KEY) ttls.push(opts?.ttlSeconds);
+        return super.setIfAbsent(key, value);
+      }
+      override async set<T>(key: string, value: T, opts?: { ttlSeconds?: number }): Promise<void> {
+        if (key === SEED_LOCK_KEY) ttls.push(opts?.ttlSeconds);
+        return super.set(key, value);
+      }
+    }
+    const store = new SpyStore();
+    await acquireLock(store, 'a', NOW);
+    await acquireLock(store, 'b', NOW + LOCK_TTL_MS);
+    expect(LOCK_PLATFORM_TTL_SECONDS).toBe((2 * LOCK_TTL_MS) / 1000);
+    expect(ttls).toEqual([LOCK_PLATFORM_TTL_SECONDS, LOCK_PLATFORM_TTL_SECONDS, LOCK_PLATFORM_TTL_SECONDS]);
   });
 
   it('AC-79: the holder asking again with the same token still holds the lock and nothing is rewritten', async () => {

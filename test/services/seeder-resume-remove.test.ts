@@ -200,7 +200,8 @@ describe('demo organizations that already exist', () => {
     expect(progress.status.foundNotDeleted).toEqual([ORGANIZATION_NAMES[0]]);
     expect((await loadLedger(store))?.items[orgItemId(ORGANIZATION_NAMES[0])]).toBeUndefined();
     const removed = await removeAll(seeder);
-    expect(removed.outcome).toBe('success');
+    expect(removed.outcome).toBe('warning');
+    expect(removed.status.foundNotDeleted).toEqual([ORGANIZATION_NAMES[0]]);
     expect(fake.organizations.has(existing.id)).toBe(true);
     expect(fake.organizations.size).toBe(1);
   });

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { LOCK_CLAIM_TTL_SECONDS, LOCK_RELEASE_MARGIN_MS } from '../../config';
+import { LOCK_CLAIM_TTL_SECONDS, LOCK_PLATFORM_TTL_SECONDS, LOCK_RELEASE_MARGIN_MS } from '../../config';
 import {
   SEED_LEDGER_KEY,
   SEED_LOCK_CLAIM_PREFIX,
@@ -106,7 +106,8 @@ export async function acquireLock(
   nowMs: number,
 ): Promise<boolean> {
   const mine: SeedLock = { token, expiresAtMs: nowMs + LOCK_TTL_MS };
-  const lockOptions = { ttlSeconds: LOCK_TTL_MS / 1000 };
+  // The platform drops the key later than the in-code expiry check, so a step that took the lock over rewrites a key that still exists.
+  const lockOptions = { ttlSeconds: LOCK_PLATFORM_TTL_SECONDS };
   // The key can vanish between the failed create and the read (platform expiry), so the create is retried.
   for (let attempt = 0; attempt < 2; attempt++) {
     if (await store.setIfAbsent(SEED_LOCK_KEY, mine, lockOptions)) return true;

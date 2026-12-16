@@ -3,6 +3,7 @@ import {
   ApiError,
   MarkersRejectedError,
   NotVisibleError,
+  isNeedsAuthentication,
   rethrowIfNeedsAuthentication,
   type JiraJsmPort,
   type ServiceDesk,
@@ -148,6 +149,8 @@ interface Lists {
   serviceDesks: ServiceDesk[];
   engineeringProjects: { key: string; name: string }[];
   blockedReason?: string;
+  /** The desk this step checked has no usable request type (the saved list may still have shown it). */
+  checkedDeskIneligible?: boolean;
 }
 
 interface EligibilityEntry {
@@ -266,6 +269,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       serviceDesks: eligible,
       engineeringProjects,
       ...(blockedReason ? { blockedReason } : {}),
+      ...(scope?.deskId !== undefined && found.complete && !found.ids.has(scope.deskId) ? { checkedDeskIneligible: true } : {}),
     };
   }
 
@@ -345,6 +349,8 @@ export function createSeeder(d: SeederDeps): Seeder {
       }
       const desk = target && lists.serviceDesks.find((s) => s.id === target.serviceDeskId);
       const projectKnown = target && lists.engineeringProjects.some((p) => p.key === target.engineeringProjectKey);
+      // The picked desk was listed from a stale saved result but has no usable request type now.
+      if (target && !desk && lists.checkedDeskIneligible) return await stop('blocked', NO_REQUEST_TYPE, 'refused');
       if (!target || !desk || !projectKnown) return await stop('invalid', MESSAGES['invalid-input'], 'refused');
       const created = newLedger(desk, target.engineeringProjectKey);
       await saveLedger(d.store, created);
@@ -419,25 +425,36 @@ export function createSeeder(d: SeederDeps): Seeder {
     const overBudget = (): boolean => d.clock() - startMs >= STEP_BUDGET_MS;
     /**
      * Runs `work` on items with a few calls in flight. No new item starts once the budget is spent or one item has
-     * failed; started items always finish, and the first failure is rethrown only after every one has settled, so
-     * the lock is never released while a worker is still writing.
+     * failed; started items always finish, and the first failure is rethrown only after every one has settled and
+     * every queued ledger save has landed, so the lock is never released while a worker is still writing. A consent
+     * error takes the same path and is rethrown as the same object.
      */
     async function runLimited<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<{ complete: boolean; count: number }> {
-      const run = { count: 0, skipped: false, failure: undefined as { error: unknown } | undefined };
+      const run = {
+        count: 0,
+        skipped: false,
+        failure: undefined as { error: unknown } | undefined,
+        consent: undefined as { error: unknown } | undefined,
+      };
       await mapWithConcurrency(items, SEED_CONCURRENCY, async (item) => {
-        if (run.failure || ledger.blocked) return;
+        if (run.failure || run.consent || ledger.blocked) return;
         if (overBudget()) {
           run.skipped = true;
           return;
         }
-        try {
-          await work(item);
-          run.count++;
-        } catch (error) {
-          rethrowIfNeedsAuthentication(error);
-          run.failure ??= { error };
-        }
+        // Settled here, not thrown: a rejection from a worker would end the whole map while others still write.
+        await work(item).then(
+          () => {
+            run.count++;
+          },
+          (error: unknown) => {
+            if (isNeedsAuthentication(error)) run.consent ??= { error };
+            else run.failure ??= { error };
+          },
+        );
       });
+      await saving;
+      if (run.consent) throw run.consent.error;
       if (run.failure) throw run.failure.error;
       return { complete: !run.skipped, count: run.count };
     }
@@ -785,6 +802,11 @@ export function createSeeder(d: SeederDeps): Seeder {
   /** No ledger means nothing is authorised for deletion. Labelled issues are only reported. */
   async function removeWithoutLedger(lists: Lists): Promise<SeedProgress> {
     const found = [...new Set(await d.port.findBySeedLabel())].sort();
+    // Without a ledger the app created none of these, so any "[demo]" organization of the dataset is only reported (AC-81).
+    for (const name of ORGANIZATION_NAMES) {
+      if (await d.port.findOrganizationByName(name)) found.push(name);
+    }
+    found.sort();
     return {
       done: true,
       phase: 'done',
@@ -953,6 +975,8 @@ export function createSeeder(d: SeederDeps): Seeder {
     for (const key of await d.port.findBySeedLabel()) {
       if (!recorded.has(key)) notDeleted.add(key);
     }
+    // A load stopped by an organization the app did not create: report that organization, never delete it (AC-81).
+    if (ledger.blocked?.reason === 'organization-exists') notDeleted.add(ledger.blocked.name);
     // An issue whose create could not be settled has no key. Any issue that may be it, whoever reported it, is
     // reported for any removing admin and never deleted (AC-83).
     for (const [id, item] of Object.entries(ledger.items)) {

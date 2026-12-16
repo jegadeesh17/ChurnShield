@@ -114,7 +114,8 @@ describe('AC-77: load and remove steps check only the chosen or recorded desk', 
     clock.now += 1_000; // still fresh
     fake.desksWithoutRequestType.add('7');
     const progress = await seeder.loadStep(CHOSEN);
-    expect(progress.phase).toBe('invalid');
+    expect(progress.phase).toBe('blocked');
+    expect(progress.message).toBe(NO_REQUEST_TYPE);
     expect(progress.outcome).toBe('refused');
     expect(fake.writeLog).toEqual([]);
     expect(await loadLedger(store)).toBeUndefined();

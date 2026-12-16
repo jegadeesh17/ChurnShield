@@ -5,8 +5,13 @@ import { TransientApiError } from '../../src/ports/jira-jsm';
 import { DATASET, ORGANIZATION_NAMES } from '../../src/services/seeder/dataset';
 import { loadLedger } from '../../src/services/seeder/ledger';
 import { createSeeder, orgItemId, type SeedProgress, type SeedTarget } from '../../src/services/seeder/seeder';
-import { SEED_REMOVED, SEED_REMOVED_WITH_SKIPPED } from '../../src/shared/messages';
-import { MemoryStore } from '../../src/storage/kv';
+import {
+  NO_REQUEST_TYPE,
+  SEED_NOTHING_TO_REMOVE_FOUND,
+  SEED_REMOVED,
+  SEED_REMOVED_WITH_SKIPPED,
+} from '../../src/shared/messages';
+import { MemoryStore, SEED_LEDGER_KEY, SEED_LOCK_KEY } from '../../src/storage/kv';
 
 const TARGET: SeedTarget = { serviceDeskId: '1', engineeringProjectKey: 'PLAT' };
 const NOW = Date.parse('2026-12-15T10:00:00Z');
@@ -110,19 +115,44 @@ describe('AC-81: a demo organization the app did not record creating', () => {
     expect(fake.writeLog).toHaveLength(writes);
   });
 
-  it('a following Remove deletes what the ledger created and leaves the other organization, even with no customers', async () => {
+  it('a following Remove deletes what the ledger created, leaves the other organization and reports it by name', async () => {
     const { fake, seeder } = setup();
-    const existing = await fake.createOrganization(ORGANIZATION_NAMES[2], '1');
+    const name = ORGANIZATION_NAMES[2];
+    const existing = await fake.createOrganization(name, '1');
     await loadAll(seeder);
     expect(fake.organizations.size).toBe(3); // the first two were created by the load, the third was already there
 
     const removed = await removeAll(seeder);
 
-    expect(removed.message).toBe(SEED_REMOVED);
+    expect(removed.outcome).toBe('warning');
+    expect(removed.message).toBe(SEED_REMOVED_WITH_SKIPPED);
+    expect(removed.status.foundNotDeleted).toEqual([name]);
     expect(fake.organizations.has(existing.id)).toBe(true);
     expect(fake.organizations.size).toBe(1);
     expect(fake.writeLog.filter((w) => w.method === 'deleteOrganization')).toHaveLength(2);
     expect(fake.writeLog.some((w) => w.method === 'deleteOrganization' && w.id === existing.id)).toBe(false);
+  });
+
+  it('a Remove with no ledger reports a demo organization it did not create and deletes nothing', async () => {
+    const { fake, seeder } = setup();
+    const name = ORGANIZATION_NAMES[1];
+    const existing = await fake.createOrganization(name, '1');
+    fake.writeLog.length = 0;
+
+    const removed = await removeAll(seeder);
+
+    expect(removed.outcome).toBe('warning');
+    expect(removed.message).toBe(SEED_NOTHING_TO_REMOVE_FOUND);
+    expect(removed.status.foundNotDeleted).toEqual([name]);
+    expect(fake.organizations.has(existing.id)).toBe(true);
+    expect(fake.writeLog).toHaveLength(0);
+  });
+
+  it('a Remove with no ledger and no demo organization reports nothing found', async () => {
+    const { seeder } = setup();
+    const removed = await removeAll(seeder);
+    expect(removed.outcome).toBe('success');
+    expect(removed.status.foundNotDeleted).toBeUndefined();
   });
 
   it('an organization created by an earlier step of the same load is still reused on resume and deleted on Remove', async () => {
@@ -338,5 +368,76 @@ describe('AC-83: a keyless leftover found by a different administrator', () => {
     const consent = consentError();
     fake.failNext('findBySummary', consent);
     await expect(seederFor('acct-2').removeStep()).rejects.toBe(consent);
+  });
+});
+
+describe('a consent error during a load', () => {
+  it('waits for in-flight ledger writes before the lock is released, and rethrows the same error', async () => {
+    let writesInFlight = 0;
+    let writesAtRelease = -1;
+    class SlowLedgerStore extends MemoryStore {
+      override async set<T>(key: string, value: T): Promise<void> {
+        if (key !== SEED_LEDGER_KEY) return super.set(key, value);
+        writesInFlight += 1;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        await super.set(key, value);
+        writesInFlight -= 1;
+      }
+      override async delete(key: string): Promise<void> {
+        if (key === SEED_LOCK_KEY) writesAtRelease = writesInFlight;
+        return super.delete(key);
+      }
+    }
+    const fake = new InMemoryJiraJsm({
+      projects: [
+        { key: 'ITS', name: 'IT Support', type: 'service_desk' as const, serviceDeskId: '1' },
+        { key: 'PLAT', name: 'Platform', type: 'software' as const },
+      ],
+      issues: [],
+    });
+    fake.now = () => NOW;
+    fake.accountId = 'acct-1';
+    const store = new SlowLedgerStore();
+    let n = 0;
+    const seeder = createSeeder({ port: fake, store, clock: () => NOW, newId: () => `id-${++n}`, accountId: 'acct-1' });
+    const consent = consentError();
+    fake.failNext('createRequest', consent);
+
+    await expect(loadAll(seeder)).rejects.toBe(consent);
+
+    expect(writesAtRelease).toBe(0);
+    expect(writesInFlight).toBe(0);
+    expect(await store.get(SEED_LOCK_KEY)).toBeUndefined();
+    // The ledger on disk is whole, so the load can continue after consent is granted.
+    expect((await loadAll(seeder)).status.state).toBe('loaded');
+  });
+});
+
+describe('a picked desk whose request type has gone since the list was saved', () => {
+  it('reports that no request type is available instead of the generic invalid-input text', async () => {
+    const fake = new InMemoryJiraJsm({
+      projects: [
+        { key: 'ITS', name: 'IT Support', type: 'service_desk' as const, serviceDeskId: '1' },
+        { key: 'OPS', name: 'Operations', type: 'service_desk' as const, serviceDeskId: '2' },
+        { key: 'PLAT', name: 'Platform', type: 'software' as const },
+      ],
+      issues: [],
+    });
+    fake.now = () => NOW;
+    fake.accountId = 'acct-1';
+    const store = new MemoryStore();
+    let n = 0;
+    const seeder = createSeeder({ port: fake, store, clock: () => NOW, newId: () => `id-${++n}`, accountId: 'acct-1' });
+    const listed = await seeder.status();
+    expect(listed.serviceDesks.map((d) => d.id)).toEqual(['1', '2']); // both saved as usable
+    fake.desksWithoutRequestType.add('2');
+
+    const progress = await seeder.loadStep({ serviceDeskId: '2', engineeringProjectKey: 'PLAT' });
+
+    expect(progress.done).toBe(true);
+    expect(progress.outcome).toBe('refused');
+    expect(progress.message).toBe(NO_REQUEST_TYPE);
+    expect(fake.writeLog).toHaveLength(0);
+    expect(await loadLedger(store)).toBeUndefined();
   });
 });
