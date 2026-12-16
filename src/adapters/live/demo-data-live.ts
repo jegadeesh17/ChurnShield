@@ -1,5 +1,11 @@
 import { route } from '@forge/api';
-import { ApiError, NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication } from '../../ports/errors';
+import {
+  ApiError,
+  MarkersRejectedError,
+  NotVisibleError,
+  TransientApiError,
+  rethrowIfNeedsAuthentication,
+} from '../../ports/errors';
 import type {
   CreatableProject,
   CreateBugInput,
@@ -65,6 +71,17 @@ const put = (body: unknown) => ({
   headers: JSON_HEADERS,
   body: JSON.stringify(body),
 });
+
+/** Runs a marker write; a 400 means the screens reject it, which callers treat differently from other failures. */
+async function rejectedAsMarkers(write: () => Promise<unknown>): Promise<void> {
+  try {
+    await write();
+  } catch (error) {
+    rethrowIfNeedsAuthentication(error);
+    if (error instanceof ApiError && error.status === 400) throw new MarkersRejectedError();
+    throw error;
+  }
+}
 
 /** A JQL string literal: backslashes and double quotes escaped, control characters turned into spaces. */
 export function jqlString(value: string): string {
@@ -252,21 +269,26 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     return key;
   }
 
+  /**
+   * The property goes first because screens do not affect properties: whatever is rejected afterwards, removal can
+   * still prove the issue is ours. A 400 on labels or the Organizations field means the screens reject them.
+   */
   async setSeedMarkers(key: string, markers: SeedMarkers): Promise<void> {
-    await request(
-      route`/rest/api/3/issue/${key}`,
-      put({ update: { labels: [{ add: SEED_LABEL }, { add: `${SEED_LABEL}-${markers.itemId}` }] } }),
-    );
     await request(
       route`/rest/api/3/issue/${key}/properties/${SEED_PROPERTY}`,
       put({ seedId: markers.seedId, itemId: markers.itemId }),
     );
+    await rejectedAsMarkers(() =>
+      request(
+        route`/rest/api/3/issue/${key}`,
+        put({ update: { labels: [{ add: SEED_LABEL }, { add: `${SEED_LABEL}-${markers.itemId}` }] } }),
+      ),
+    );
     if (markers.organizationId === undefined) return;
     const orgFieldId = await this.getOrganizationsFieldId();
     if (orgFieldId === null) throw new ApiError(422, 'organizations field not found');
-    await request(
-      route`/rest/api/3/issue/${key}`,
-      put({ fields: { [orgFieldId]: [Number(markers.organizationId)] } }),
+    await rejectedAsMarkers(() =>
+      request(route`/rest/api/3/issue/${key}`, put({ fields: { [orgFieldId]: [Number(markers.organizationId)] } })),
     );
   }
 

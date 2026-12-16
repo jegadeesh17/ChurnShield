@@ -4,6 +4,7 @@ export {
   NotVisibleError,
   TransientApiError,
   ApiError,
+  MarkersRejectedError,
   isNeedsAuthentication,
   rethrowIfNeedsAuthentication,
 } from './errors';

@@ -15,7 +15,7 @@ vi.mock('@forge/api', async (importOriginal) => {
 
 import api, { type Route } from '@forge/api';
 import { LiveDemoData, jqlString } from '../../src/adapters/live/demo-data-live';
-import { ApiError, NotVisibleError } from '../../src/ports/jira-jsm';
+import { ApiError, MarkersRejectedError, NotVisibleError, TransientApiError } from '../../src/ports/jira-jsm';
 import { MemoryStore } from '../../src/storage/kv';
 import fieldList from './fixtures/field-list.json';
 import issueSeedEvidence from './fixtures/issue-seed-evidence.json';
@@ -57,6 +57,10 @@ interface MockOptions {
   /** Statuses the PUT of a priority answers with: the edit is rejected when set. */
   priorityEditRejected?: boolean;
   searchPageSize?: number;
+  /** Status the label write answers with, as a project whose screens have no labels field does (400). */
+  labelsStatus?: number;
+  /** Status the Organizations field write answers with. */
+  organizationsStatus?: number;
   organizationUsers?: Record<string, number>;
   userPageSize?: number;
 }
@@ -157,6 +161,10 @@ function jiraWithWrites(options: MockOptions = {}) {
           if (name === undefined) return json({ errors: { priority: 'unknown' } }, 400);
           issue.priority = name;
           return noContent();
+        }
+        if (sent.update?.labels && options.labelsStatus !== undefined) return json({ errors: { labels: 'no' } }, options.labelsStatus);
+        if (sent.fields?.[ORG_FIELD] && options.organizationsStatus !== undefined) {
+          return json({ errors: { [ORG_FIELD]: 'no' } }, options.organizationsStatus);
         }
         issue.labels.push(...(sent.update?.labels.map((l) => l.add) ?? []));
         if (sent.fields?.[ORG_FIELD]) issue.orgIds = (sent.fields[ORG_FIELD] as number[]).map(String);
@@ -489,6 +497,102 @@ describe('writes', () => {
     expect(issue?.property).toEqual({ seedId: 'seed-1', itemId: 'U1' });
     expect(issue?.orgIds).toEqual(['7']);
   });
+
+  it('setSeedMarkers writes the property, then the labels, then the Organizations field (AC-75)', async () => {
+    const { live, calls } = makeLive();
+    const key = await seedRequest(live);
+    calls.length = 0;
+    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' });
+    const writes = calls.filter((c) => c.method === 'PUT').map((c) => c.path);
+    expect(writes).toEqual([
+      `/rest/api/3/issue/${key}/properties/churnshield-seed`,
+      `/rest/api/3/issue/${key}`,
+      `/rest/api/3/issue/${key}`,
+    ]);
+    const bodies = calls.filter((c) => c.method === 'PUT').map((c) => c.body as Record<string, unknown>);
+    expect(Object.keys(bodies[0])).toEqual(['seedId', 'itemId']);
+    expect(Object.keys(bodies[1])).toEqual(['update']);
+    expect(Object.keys(bodies[2])).toEqual(['fields']);
+  });
+
+  it('a 400 on labels throws MarkersRejectedError after the property is set, and the Organizations field is not written (AC-75)', async () => {
+    const { live, calls, issues } = makeLive({ labelsStatus: 400 });
+    const key = await seedRequest(live);
+    calls.length = 0;
+    const error = await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MarkersRejectedError);
+    expect(issues.get(key)?.property).toEqual({ seedId: 'seed-1', itemId: 'U1' });
+    expect(issues.get(key)?.labels).toEqual([]);
+    expect(issues.get(key)?.orgIds).toEqual([]);
+    expect(calls.some((c) => c.path === '/rest/api/3/field')).toBe(false);
+  });
+
+  it('a 400 on the Organizations field throws MarkersRejectedError after property and labels are set (AC-75)', async () => {
+    const { live, issues } = makeLive({ organizationsStatus: 400 });
+    const key = await seedRequest(live);
+    const error = await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MarkersRejectedError);
+    expect(issues.get(key)?.property).toEqual({ seedId: 'seed-1', itemId: 'U1' });
+    expect(issues.get(key)?.labels).toEqual(['churnshield-demo', 'churnshield-demo-U1']);
+    expect(issues.get(key)?.orgIds).toEqual([]);
+  });
+
+  it('a 400 on the Organizations field is not asked for when the item has no organization', async () => {
+    const { live } = makeLive({ organizationsStatus: 400 });
+    const key = await seedRequest(live);
+    await expect(live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U4' })).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['labels', { labelsStatus: 500 }, TransientApiError],
+    ['labels', { labelsStatus: 403 }, NotVisibleError],
+    ['labels', { labelsStatus: 422 }, ApiError],
+    ['the Organizations field', { organizationsStatus: 500 }, TransientApiError],
+    ['the Organizations field', { organizationsStatus: 404 }, NotVisibleError],
+    ['the Organizations field', { organizationsStatus: 409 }, ApiError],
+  ] as const)('a non-400 failure on %s keeps its mapping and is not a rejection', async (_name, options, expected) => {
+    const { live } = makeLive(options);
+    const key = await seedRequest(live);
+    const error = await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(expected);
+    expect(error).not.toBeInstanceOf(MarkersRejectedError);
+  });
+
+  it('a 400 on the property itself is an ApiError, not a marker rejection, and no label is written', async () => {
+    const { live, issues } = makeLive();
+    const key = await seedRequest(live);
+    const original = hoisted.requestJira.getMockImplementation();
+    hoisted.requestJira.mockImplementation(async (path: Route, init?: Init) =>
+      path.value.includes('/properties/') && init?.method === 'PUT' ? json({}, 400) : (original as (p: Route, i?: Init) => Promise<Response>)(path, init),
+    );
+    const error = await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).not.toBeInstanceOf(MarkersRejectedError);
+    expect(issues.get(key)?.labels).toEqual([]);
+  });
+
+  it.each(['property', 'labels', 'organizations'] as const)(
+    'the consent error from the %s write passes through unchanged',
+    async (which) => {
+      const { live } = makeLive();
+      const key = await seedRequest(live);
+      const consent = Object.assign(new Error('consent'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+      const original = hoisted.requestJira.getMockImplementation() as (p: Route, i?: Init) => Promise<Response>;
+      hoisted.requestJira.mockImplementation(async (path: Route, init?: Init) => {
+        const isProperty = path.value.includes('/properties/');
+        const body = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        const hit =
+          init?.method === 'PUT' &&
+          ((which === 'property' && isProperty) ||
+            (which === 'labels' && 'update' in body) ||
+            (which === 'organizations' && 'fields' in body));
+        if (hit) throw consent;
+        return original(path, init);
+      });
+      const error = await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' }).catch((e: unknown) => e);
+      expect(error).toBe(consent);
+    },
+  );
 
   it('setSeedMarkers leaves the Organizations field alone when no organization is given', async () => {
     const { live, calls } = makeLive();

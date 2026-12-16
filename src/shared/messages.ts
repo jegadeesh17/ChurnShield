@@ -46,6 +46,9 @@ export const SEED_PHASE_MESSAGES = {
   shaping: 'Adjusting demo SLA clocks.',
   observe: 'Reading the demo bug impact.',
 } as const;
+/** A load stopped because the service project's screens reject labels or organizations (AC-75). */
+export const SEED_MARKERS_REJECTED =
+  "This service project's screens do not allow labels or organizations. Select Remove demo data, then pick a company-managed service project.";
 /** The sample bug could not be set to a Low-equivalent priority; loading still finished. */
 export const seedPriorityWarning = (priorityName: string): string =>
   `Your project would not let us set priority Low; the sample bug has priority ${priorityName}.`;

@@ -133,6 +133,12 @@ export function runDemoDataContract(
       expect(request.organizations.map((o) => o.id)).toEqual([org.id]);
     });
 
+    test(['setSeedMarkers'], 'setSeedMarkers throws NotVisibleError for an unknown key and sets nothing', async () => {
+      const port = fresh();
+      await expect(port.setSeedMarkers('SUP-9999', { seedId: 'seed-1', itemId: 'U1' })).rejects.toBeInstanceOf(NotVisibleError);
+      expect(await port.findBySeedLabel()).toEqual([]);
+    });
+
     test(['readSeedEvidence'], 'readSeedEvidence throws NotVisibleError for an unknown key', async () => {
       await expect(fresh().readSeedEvidence('SUP-9999')).rejects.toBeInstanceOf(NotVisibleError);
     });

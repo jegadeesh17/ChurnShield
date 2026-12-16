@@ -38,3 +38,14 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
+
+/**
+ * The project's screens reject labels or the Organizations field (a 400). The seed property was already set before
+ * the rejected write, so the issue can still be proven as ours and removed.
+ */
+export class MarkersRejectedError extends Error {
+  constructor(message = 'markers rejected') {
+    super(message);
+    this.name = 'MarkersRejectedError';
+  }
+}

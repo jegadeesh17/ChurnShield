@@ -1,5 +1,12 @@
 import type { DemoDataPort, SeedEvidence } from '../../ports/demo-data';
-import { ApiError, NotVisibleError, rethrowIfNeedsAuthentication, type JiraJsmPort, type ServiceDesk } from '../../ports/jira-jsm';
+import {
+  ApiError,
+  MarkersRejectedError,
+  NotVisibleError,
+  rethrowIfNeedsAuthentication,
+  type JiraJsmPort,
+  type ServiceDesk,
+} from '../../ports/jira-jsm';
 import { levelForPriority } from '../../domain/impact';
 import {
   MESSAGES,
@@ -11,6 +18,7 @@ import {
   SEED_BUSY,
   SEED_LOADED,
   SEED_LOADED_WITH_UNRESOLVED,
+  SEED_MARKERS_REJECTED,
   SEED_NOTHING_TO_REMOVE,
   SEED_NOTHING_TO_REMOVE_FOUND,
   SEED_OTHER_ADMIN,
@@ -188,8 +196,11 @@ export function createSeeder(d: SeederDeps): Seeder {
   }
 
   function compose(lists: Lists, ledger: SeedLedger | undefined): SeedStatusView {
+    // A load that stopped for good keeps Load disabled until the data is removed (AC-75).
+    const ledgerBlockedReason = ledger?.blocked && ledger.status === 'loading' ? SEED_MARKERS_REJECTED : undefined;
     return {
       ...lists,
+      ...(lists.blockedReason === undefined && ledgerBlockedReason ? { blockedReason: ledgerBlockedReason } : {}),
       state: ledger ? STATE_OF[ledger.status] : 'none',
       created: createdFrom(ledger),
       ...(ledger?.observedSla ? { observedSla: ledger.observedSla } : {}),
@@ -226,6 +237,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       if (existing) {
         // A partial load continues with the targets and the owner recorded in its ledger; the current picks are ignored.
         if (!isLoadingAdmin(existing)) return await stop('other-admin', SEED_OTHER_ADMIN, 'refused');
+        if (existing.blocked) return await stop('blocked', SEED_MARKERS_REJECTED, 'refused');
         return await runLoad(lists, existing, startMs);
       }
       const desk = target && lists.serviceDesks.find((s) => s.id === target.serviceDeskId);
@@ -310,7 +322,7 @@ export function createSeeder(d: SeederDeps): Seeder {
     async function runLimited<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<{ complete: boolean; count: number }> {
       const run = { count: 0, skipped: false, failure: undefined as { error: unknown } | undefined };
       await mapWithConcurrency(items, SEED_CONCURRENCY, async (item) => {
-        if (run.failure) return;
+        if (run.failure || ledger.blocked) return;
         if (overBudget()) {
           run.skipped = true;
           return;
@@ -461,17 +473,29 @@ export function createSeeder(d: SeederDeps): Seeder {
 
     async function markers(): Promise<PhaseResult> {
       const pending = DATASET.filter((spec) => ledger.items[spec.id]?.state === 'created');
-      return runLimited(pending, async (spec) => {
+      let rejected = 0;
+      const run = await runLimited(pending, async (spec) => {
         const organizationId = spec.organization ? ledger.items[orgItemId(spec.organization)]?.orgId : undefined;
         if (spec.organization && !organizationId) throw new Error('Ledger organization has no id');
-        await d.port.setSeedMarkers(keyOf(spec.id), {
-          seedId: ledger.seedId,
-          itemId: spec.id,
-          ...(organizationId ? { organizationId } : {}),
-        });
+        try {
+          await d.port.setSeedMarkers(keyOf(spec.id), {
+            seedId: ledger.seedId,
+            itemId: spec.id,
+            ...(organizationId ? { organizationId } : {}),
+          });
+        } catch (error) {
+          rethrowIfNeedsAuthentication(error);
+          if (!(error instanceof MarkersRejectedError)) throw error;
+          // The property is set and the rest was rejected: the item stays `created`, and the load stops (AC-75).
+          rejected++;
+          ledger = { ...ledger, blocked: { reason: 'markers-rejected' }, updatedAtMs: d.clock() };
+          await persist();
+          return;
+        }
         move(spec.id, 'marked');
         await persist();
       });
+      return { complete: run.complete, count: run.count - rejected };
     }
 
     async function links(): Promise<PhaseResult> {
@@ -574,6 +598,15 @@ export function createSeeder(d: SeederDeps): Seeder {
     for (const phase of phases) {
       const phaseStartMs = d.clock();
       const result = await phase.run();
+      if (ledger.blocked) {
+        return {
+          done: true,
+          phase: 'blocked',
+          message: SEED_MARKERS_REJECTED,
+          outcome: 'warning',
+          status: compose(lists, ledger),
+        };
+      }
       if (!result.complete) {
         return {
           done: false,
@@ -692,7 +725,13 @@ export function createSeeder(d: SeederDeps): Seeder {
         }
         const orgItem = DATASET.find((i) => i.id === id)?.organization;
         const organizationId = orgItem ? ledger.items[orgItemId(orgItem)]?.orgId : undefined;
-        await d.port.setSeedMarkers(key, { seedId: ledger.seedId, itemId: id, ...(organizationId ? { organizationId } : {}) });
+        try {
+          await d.port.setSeedMarkers(key, { seedId: ledger.seedId, itemId: id, ...(organizationId ? { organizationId } : {}) });
+        } catch (error) {
+          rethrowIfNeedsAuthentication(error);
+          // The property it proves against is set before anything the screens can reject, so the item counts as marked.
+          if (!(error instanceof MarkersRejectedError)) throw error;
+        }
         ledger = transitionItem(ledger, id, 'marked', d.clock());
         await persist();
         evidence = await readEvidence(key);

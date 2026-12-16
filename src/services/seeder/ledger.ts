@@ -30,6 +30,11 @@ export interface BugPriority {
   editTried: boolean;
 }
 
+/** Why a load stopped before finishing. The page shows the matching text and disables Load. */
+export interface SeedBlocked {
+  reason: 'markers-rejected';
+}
+
 export interface SeedLedger {
   version: 1;
   seedId: string;
@@ -43,6 +48,8 @@ export interface SeedLedger {
   observedSla?: ObservedSla;
   /** The sample bug's priority after the read-back and the one edit. Absent in a ledger written before it was recorded. */
   bugPriority?: BugPriority;
+  /** Set when the load stopped for good; only Remove can continue. */
+  blocked?: SeedBlocked;
   updatedAtMs: number;
 }
 

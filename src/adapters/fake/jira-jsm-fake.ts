@@ -1,5 +1,6 @@
 import {
   ApiError,
+  MarkersRejectedError,
   NotVisibleError,
   type BugView,
   type CandidateView,
@@ -112,6 +113,12 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   ignorePriorityOnCreate = false;
   /** When true, setPriority is rejected with a 400. */
   rejectPriorityEdit = false;
+  /** When true, setSeedMarkers sets the property, then rejects labels, as a project whose screens lack labels does. */
+  rejectLabels = false;
+  /** When true, setSeedMarkers sets the property and labels, then rejects the Organizations field. */
+  rejectOrganizations = false;
+  /** Each setSeedMarkers write as `<key>:<property|labels|organizations>`, in the order it was attempted. */
+  readonly markerOrder: string[] = [];
   /** Service desk IDs that have no request type with only summary and description required. */
   readonly desksWithoutRequestType = new Set<string>();
   /** Request keys that have a Waiting for customer transition. */
@@ -379,16 +386,22 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     this.enter('setSeedMarkers');
     const issue = this.issues.get(key);
     if (!issue || !this.isVisible(key)) throw new NotVisibleError();
-    if (markers.organizationId !== undefined) {
-      const org = this.organizations.get(markers.organizationId);
-      if (!org) throw new ApiError(400);
-      issue.organizations = [{ id: org.id, name: org.name }];
-    }
+    // Same order as the live adapter: the property first, because screens do not affect properties.
+    this.markerOrder.push(`${key}:property`);
+    this.seedProperties.set(key, { seedId: markers.seedId, itemId: markers.itemId });
+    this.markerOrder.push(`${key}:labels`);
+    if (this.rejectLabels) throw new MarkersRejectedError();
     const labels = this.labels.get(key) ?? new Set<string>();
     labels.add(DEMO_LABEL);
     labels.add(`${DEMO_LABEL}-${markers.itemId}`);
     this.labels.set(key, labels);
-    this.seedProperties.set(key, { seedId: markers.seedId, itemId: markers.itemId });
+    if (markers.organizationId !== undefined) {
+      this.markerOrder.push(`${key}:organizations`);
+      if (this.rejectOrganizations) throw new MarkersRejectedError();
+      const org = this.organizations.get(markers.organizationId);
+      if (!org) throw new ApiError(400);
+      issue.organizations = [{ id: org.id, name: org.name }];
+    }
     this.writeLog.push({ method: 'setSeedMarkers', key, itemId: markers.itemId });
   }
   async readSeedEvidence(key: string): Promise<SeedEvidence> {
