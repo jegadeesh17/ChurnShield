@@ -27,6 +27,36 @@ describe('AC-90: phone-like numbers, dates and versions', () => {
     expect(redact(text, [])).toBe(expected);
   });
 
+  it.each([
+    'Started 2026-12-16 10:30 UTC',
+    '2026-12-16 2026-12-17',
+    '16/12/2026 09:15',
+    'between 2026-12-16 and 2026-12-17',
+    'v2.30.0 on 2026-12-16',
+    'from 2026-12-16 10:30:45 to 2026-12-17 11:00:00',
+  ])('leaves dates and times next to each other unchanged in %j', (text) => {
+    expect(redact(text, [])).toBe(text);
+  });
+
+  it.each([
+    ['2026-12-16 call +1 (555) 123-4567', '2026-12-16 call [redacted]'],
+    ['2026-12-16 +1 555 123 4567', '2026-12-16 [redacted]'],
+    ['call 555 123 4567 on 2026-12-16 10:30', 'call [redacted] on 2026-12-16 10:30'],
+  ])('redacts a phone number next to a date in %j', (text, expected) => {
+    expect(redact(text, [])).toBe(expected);
+  });
+
+  it('finishes quickly on a long digit-and-space string', () => {
+    const started = Date.now();
+    const digitsAndSpaces = '1 2 3 4 5 6 7 8 9 0 '.repeat(500).trim();
+    const dotted = `${'1.'.repeat(5000)}x`;
+    const dates = '2026-12-16 '.repeat(900);
+    expect(redact(digitsAndSpaces, [])).toBe('[redacted]');
+    expect(redact(dotted, [])).toBe(dotted);
+    expect(redact(dates, [])).toBe(dates);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it('does not redact a digit run glued to letters', () => {
     expect(redact('id abc5551234567', [])).toBe('id abc5551234567');
     expect(redact('id 5551234567xyz', [])).toBe('id 5551234567xyz');

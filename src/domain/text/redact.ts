@@ -7,25 +7,38 @@ const MAX_NAME_CHARS = 200;
 const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 // A run of digits and separators that is not glued to a letter or digit on either side.
 const PHONE_LIKE = /(?<![\p{L}\p{N}])\+?\(?\d[\d\s().-]*\d(?![\p{L}\p{N}])/gu;
-// Runs that look long enough for a phone number but are dates or dotted version numbers.
-const NOT_A_PHONE = /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}-\d{1,2}-\d{4}|\d{1,2}\/\d{1,2}\/\d{4}|\d+(?:\.\d+){3,})$/;
+// Dates, times and dotted version numbers. They are cut out of the text before phone matching, so a digit run
+// next to one of them (a date followed by a time or another date) is never merged into it.
+const PROTECTED =
+  /(?<![\p{L}\p{N}])(?:\d{4}-\d{2}-\d{2}|\d{1,2}-\d{1,2}-\d{4}|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}:\d{2}(?::\d{2})?|v?(?<![\p{L}\p{N}]\.)\d+(?:\.\d+){3,})(?![\p{L}\p{N}])/gu;
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function isPhone(run: string): boolean {
-  return run.replace(/\D/g, '').length >= MIN_PHONE_DIGITS && !NOT_A_PHONE.test(run);
+function redactPhones(segment: string): string {
+  return segment.replace(PHONE_LIKE, (m) => (m.replace(/\D/g, '').length >= MIN_PHONE_DIGITS ? REDACTED : m));
+}
+
+/** Redacts phone-like runs in `text`, leaving every date, time and dotted version token as it is. */
+function redactPhonesKeepingDates(text: string): string {
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(PROTECTED)) {
+    out += redactPhones(text.slice(last, m.index)) + m[0];
+    last = m.index + m[0].length;
+  }
+  return out + redactPhones(text.slice(last));
 }
 
 /**
- * Replaces email addresses, phone-like digit runs (7 or more digits, except dates and dotted version numbers)
+ * Replaces email addresses, phone-like digit runs (7 or more digits; dates, times and dotted version numbers stay as they are)
  * and each listed name with "[redacted]". Names match case-insensitively as whole words, longest first.
  */
 export function redact(text: string, names: readonly string[]): string {
   if (typeof text !== 'string') return '';
   let out = text.replace(EMAIL, REDACTED);
-  out = out.replace(PHONE_LIKE, (m) => (isPhone(m) ? REDACTED : m));
+  out = redactPhonesKeepingDates(out);
   const list = names
     .map((n) => (typeof n === 'string' ? n.trim().slice(0, MAX_NAME_CHARS) : ''))
     .filter((n) => n.length >= MIN_NAME_CHARS)
