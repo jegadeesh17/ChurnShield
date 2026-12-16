@@ -23,14 +23,14 @@ export async function runLinkRequests(payload: unknown, deps: LinkRequestsDeps):
   try {
     const input = readActionInput(payload);
     if (input.bugKey === undefined || input.requestKeys === undefined) {
-      return { status: 'invalid-input', message: messageFor('invalid-input'), linked: [], rejected: [] };
+      return { status: 'invalid-input', message: messageFor('invalid-input'), linked: [], rejected: [], moved: [] };
     }
     const service = createLinkService({ port: deps.createPort() });
     return await service.link({ bugKey: input.bugKey, requestKeys: input.requestKeys });
   } catch (err) {
     rethrowIfNeedsAuthentication(err);
     logEvent('action.error', { code: 'unexpected' });
-    return { status: 'error', message: messageFor('unexpected'), linked: [], rejected: [] };
+    return { status: 'error', message: messageFor('unexpected'), linked: [], rejected: [], moved: [] };
   }
 }
 

@@ -95,8 +95,15 @@ export function noCandidatesMessage(s: SearchSummary): string {
 }
 
 
-/** Link result text. Filled only with counts; the keys and the reason for each skipped key are in the result's own lists. */
-export function linkResultMessage(linkedCount: number, rejectedCount: number): string {
+/**
+ * Link result text. Filled with counts and the keys of moved requests (both validated issue keys); the reason for each
+ * skipped key is in the result's own lists.
+ */
+export function linkResultMessage(
+  linkedCount: number,
+  rejectedCount: number,
+  moved: readonly { from: string; to: string }[] = [],
+): string {
   if (linkedCount === 0 && rejectedCount === 0) return 'No request keys were given. Nothing was linked.';
   const notLinked =
     rejectedCount === 0
@@ -104,5 +111,6 @@ export function linkResultMessage(linkedCount: number, rejectedCount: number): s
       : rejectedCount === 1
         ? ' 1 key was not linked; its reason is listed with the result.'
         : ` ${rejectedCount} keys were not linked; the reason for each is listed with the result.`;
-  return `Linked ${linkedCount} ${plural(linkedCount, 'request', 'requests')} to the bug.${notLinked} Reload the ChurnShield panel to see the updated figures.`;
+  const movedNote = moved.map((m) => ` ${m.from} moved to ${m.to}.`).join('');
+  return `Linked ${linkedCount} ${plural(linkedCount, 'request', 'requests')} to the bug.${notLinked}${movedNote} Reload the ChurnShield panel to see the updated figures.`;
 }

@@ -44,6 +44,14 @@ describe('linkRequests handler', () => {
     expect(port.writeLog).toEqual([{ method: 'createRelatesLink', bugKey: 'ENG-1', requestKey: 'SUP-1' }]);
   });
 
+  it('AC-92: links a moved request under its new key and reports it', async () => {
+    const port = makePort({ movedKeys: { 'SUP-5': 'SUP-1' } });
+    const out = await runLinkRequests({ bugKey: 'ENG-1', requestKeys: 'SUP-5' }, linkDeps(port));
+    expect(out.linked).toEqual(['SUP-1']);
+    expect(out.moved).toEqual([{ from: 'SUP-5', to: 'SUP-1' }]);
+    expect(out.message).toContain('SUP-5 moved to SUP-1');
+  });
+
   it('reads nested inputs', async () => {
     const port = makePort();
     const out = await runLinkRequests({ inputs: { bugKey: 'ENG-1', requestKeys: 'SUP-1' } }, linkDeps(port));
@@ -55,7 +63,7 @@ describe('linkRequests handler', () => {
     const noBug = await runLinkRequests({ requestKeys: 'SUP-1' }, { createPort });
     const noKeys = await runLinkRequests({ bugKey: 'ENG-1' }, { createPort });
     for (const out of [noBug, noKeys]) {
-      expect(out).toEqual({ status: 'invalid-input', message: messageFor('invalid-input'), linked: [], rejected: [] });
+      expect(out).toEqual({ status: 'invalid-input', message: messageFor('invalid-input'), linked: [], rejected: [], moved: [] });
     }
     expect(createPort).not.toHaveBeenCalled();
   });
@@ -78,7 +86,7 @@ describe('linkRequests handler', () => {
         },
       },
     );
-    expect(out).toEqual({ status: 'error', message: messageFor('unexpected'), linked: [], rejected: [] });
+    expect(out).toEqual({ status: 'error', message: messageFor('unexpected'), linked: [], rejected: [], moved: [] });
     expect(JSON.stringify(out)).not.toContain('example.com');
     expect(log).toHaveBeenCalledTimes(1);
     expect(String(log.mock.calls[0]?.[0])).not.toContain('example.com');
@@ -184,6 +192,7 @@ describe('link and draft actions consent pass-through', () => {
       message: messageFor('unexpected'),
       linked: [],
       rejected: [],
+      moved: [],
     });
     expect(await runGetDraftContext({ bugKey: 'ENG-1' }, failing)).toEqual({ error: messageFor('unexpected') });
   });

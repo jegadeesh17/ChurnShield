@@ -67,6 +67,8 @@ export interface FakeData {
   slaInvisibleKeys?: string[];
   /** Project keys that make any request search naming them fail with a 400 (a portal-only desk). */
   searchRejectedProjectKeys?: string[];
+  /** Keys that no longer exist as such because the request moved: old key to the key it has now. */
+  movedKeys?: Record<string, string>;
 }
 
 export type FakeWrite = { method: string; [field: string]: unknown };
@@ -103,6 +105,8 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   readonly invisibleKeys = new Set<string>();
   readonly slaInvisibleKeys = new Set<string>();
   readonly searchRejectedProjectKeys = new Set<string>();
+  /** Old key to new key. Reading an old key returns the issue under its new key, as Jira's bulk read does. */
+  readonly movedKeys = new Map<string, string>();
   readonly writeLog: FakeWrite[] = [];
   /** Every port call as method or method:detail, in order. */
   readonly callLog: string[] = [];
@@ -144,6 +148,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     for (const k of data.invisibleKeys ?? []) this.invisibleKeys.add(k);
     for (const k of data.slaInvisibleKeys ?? []) this.slaInvisibleKeys.add(k);
     for (const k of data.searchRejectedProjectKeys ?? []) this.searchRejectedProjectKeys.add(k);
+    for (const [from, to] of Object.entries(data.movedKeys ?? {})) this.movedKeys.set(from, to);
   }
 
   addIssue(i: FakeIssue): StoredIssue {
@@ -222,9 +227,12 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   async getRequests(keys: readonly string[]): Promise<RequestView[]> {
     this.enter('getRequests');
     const out: RequestView[] = [];
-    for (const key of new Set(keys)) {
+    const returned = new Set<string>();
+    for (const asked of new Set(keys)) {
+      const key = this.issues.has(asked) ? asked : (this.movedKeys.get(asked) ?? asked);
       const issue = this.issues.get(key);
-      if (!issue || !this.isVisible(key)) continue;
+      if (!issue || !this.isVisible(key) || returned.has(key)) continue;
+      returned.add(key);
       out.push({
         key,
         projectKey: issue.projectKey,
