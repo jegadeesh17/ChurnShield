@@ -86,6 +86,10 @@ describe('panel view model', () => {
     const flagged = okView(ok(many, 'Low'));
     expect(flagged.showMismatch).toBe(true);
     expect(flagged.mismatchText).toBe('Priority mismatch');
+    expect(flagged.mismatchLine).toBe('Jira priority Low suggests Low impact; customer impact is Critical.'); // AC-65
+    expect(flagged.whyText).toBe(
+      'Why Critical: 4 open requests \u00d7 1 + 4 organizations \u00d7 2 = 12 (Critical is 12 or more).', // AC-62
+    );
     const clear = okView(ok(many, 'Critical'));
     expect(clear.showMismatch).toBe(false);
     expect(clear.mismatchText).toBeNull();

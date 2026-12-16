@@ -24,9 +24,10 @@ export const ImpactSummary = ({ vm }: { vm: OkViewModel }) => (
         {vm.impactLevel}
       </Lozenge>
     </Inline>
-    {vm.showMismatch && vm.mismatchText ? (
+    {vm.whyText ? <Text>{vm.whyText}</Text> : null}
+    {vm.showMismatch && vm.mismatchText && vm.mismatchLine ? (
       <SectionMessage appearance="warning" title={vm.mismatchText}>
-        <Text>The customer impact is higher than this bug&apos;s Jira priority suggests.</Text>
+        <Text>{vm.mismatchLine}</Text>
       </SectionMessage>
     ) : null}
     {vm.priorityNote ? <Text>{vm.priorityNote}</Text> : null}

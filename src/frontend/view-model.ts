@@ -1,3 +1,5 @@
+import { LEVEL_MIN_SCORE, SCORE_WEIGHTS } from '../domain/impact';
+import type { ImpactResult } from '../domain/impact';
 import type { PanelResult } from '../services/impact-service';
 import { REQUIRES_JSM, messageFor } from '../shared/messages';
 import { MAX_LINKED_REQUESTS } from '../config';
@@ -31,6 +33,10 @@ export type PanelViewModel =
       empty: { title: string; detail: string | null } | null;
       showMismatch: boolean;
       mismatchText: string | null;
+      /** "Why <level>: <terms> = <score> (<range>)."; null when the level is None. */
+      whyText: string | null;
+      /** The sentence that spells out a priority mismatch; null when there is none. */
+      mismatchLine: string | null;
       priorityNote: string | null;
       organizationCountText: string;
       organizations: { name: string; countText: string; requestsText: string }[];
@@ -73,6 +79,44 @@ function emptyState(openCount: number, resolvedCount: number): { title: string; 
   };
 }
 
+const SCORED_LEVELS = ['Low', 'Medium', 'High', 'Critical'] as const;
+
+function term(count: number, singular: string, plural: string, weight: number): string | null {
+  if (count === 0) return null;
+  return `${count} ${count === 1 ? singular : plural} \u00d7 ${weight}`;
+}
+
+/**
+ * The two lines that explain a verdict: why the level was reached, and, when the Jira priority is
+ * lower, what that priority suggests. Built from the weights and thresholds the score itself uses,
+ * so the wording cannot drift from the arithmetic.
+ */
+export function explainImpact(
+  impact: ImpactResult,
+  priorityName: string | null,
+): { why: string | null; mismatchLine: string | null } {
+  const level = impact.level;
+  if (level === 'None') return { why: null, mismatchLine: null };
+
+  const terms = [
+    term(impact.openCount, 'open request', 'open requests', SCORE_WEIGHTS.openRequest),
+    term(impact.breachedCount, 'breached SLA', 'breached SLAs', SCORE_WEIGHTS.breached),
+    term(impact.nearBreachCount, 'near-breach SLA', 'near-breach SLAs', SCORE_WEIGHTS.nearBreach),
+    term(impact.distinctOrganizationCount, 'organization', 'organizations', SCORE_WEIGHTS.organization),
+  ].filter((t): t is string => t !== null);
+
+  const min = LEVEL_MIN_SCORE[level];
+  const next = SCORED_LEVELS[SCORED_LEVELS.indexOf(level) + 1];
+  const range = next === undefined ? `${min} or more` : `${min} to ${LEVEL_MIN_SCORE[next] - 1}`;
+  const why = `Why ${level}: ${terms.join(' + ')} = ${impact.score} (${level} is ${range}).`;
+
+  const mismatchLine =
+    impact.mismatch && impact.impliedLevel !== null && priorityName !== null
+      ? `Jira priority ${priorityName} suggests ${impact.impliedLevel} impact; customer impact is ${level}.`
+      : null;
+  return { why, mismatchLine };
+}
+
 export function toPanelViewModel(result: PanelResult): PanelViewModel {
   const notice = VIEWER_NOTICE;
   switch (result.state) {
@@ -87,6 +131,7 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
     case 'ok': {
       const i = result.impact;
       const nearest = i.nearestBreach;
+      const explanation = explainImpact(i, result.priorityName);
       const nearestBreachText = nearest ? `${nearest.requestKey} in ${formatDuration(nearest.remainingMs)}` : NO_RUNNING_SLA;
       return {
         kind: 'ok',
@@ -101,6 +146,8 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
         empty: emptyState(i.openCount, i.resolvedCount),
         showMismatch: i.mismatch,
         mismatchText: i.mismatch ? MISMATCH_TEXT : null,
+        whyText: explanation.why,
+        mismatchLine: explanation.mismatchLine,
         priorityNote: i.priorityRecognised
           ? null
           : `Priority '${result.priorityName ?? 'No priority'}' is not recognised, so no mismatch check was made.`,
