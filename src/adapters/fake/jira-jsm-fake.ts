@@ -92,6 +92,12 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   /** The current user's account ID, recorded as the reporter of created issues. */
   accountId = FAKE_ACCOUNT_ID;
   priorities: string[] = [...DEFAULT_PRIORITIES];
+  /** Priority of a bug created without one, or whose priority the site ignores. */
+  defaultPriorityName: string | null = null;
+  /** When true, createBug ignores the priority it is given, as a project without a Priority field does. */
+  ignorePriorityOnCreate = false;
+  /** When true, setPriority is rejected with a 400. */
+  rejectPriorityEdit = false;
   /** Service desk IDs that have no request type with only summary and description required. */
   readonly desksWithoutRequestType = new Set<string>();
   /** Request keys that have a Waiting for customer transition. */
@@ -299,6 +305,21 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     }
     return null;
   }
+  /** Priority ids are the 1-based positions in `priorities`, as on a standard site. */
+  async findPriorityId(name: string): Promise<string | null> {
+    this.enter('findPriorityId');
+    const index = this.priorities.findIndex((p) => p.toLowerCase() === name.toLowerCase());
+    return index === -1 ? null : String(index + 1);
+  }
+  async setPriority(key: string, priorityId: string): Promise<void> {
+    this.enter('setPriority');
+    const issue = this.issues.get(key);
+    if (!issue || !this.isVisible(key)) throw new NotVisibleError();
+    const name = this.priorities[Number(priorityId) - 1];
+    if (this.rejectPriorityEdit || name === undefined) throw new ApiError(400);
+    issue.priorityName = name;
+    this.writeLog.push({ method: 'setPriority', key, priorityId });
+  }
   async createBug(input: CreateBugInput): Promise<string> {
     this.enter('createBug');
     const project = this.projects.get(input.projectKey);
@@ -309,7 +330,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       projectKey: project.key,
       summary: input.summary,
       description: input.description,
-      priorityName: input.priorityName,
+      priorityName: this.ignorePriorityOnCreate ? this.defaultPriorityName : (input.priorityName ?? this.defaultPriorityName),
     });
     this.writeLog.push({ method: 'createBug', key });
     return key;

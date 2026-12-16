@@ -23,6 +23,13 @@ export interface ObservedSla {
   noSla: number;
 }
 
+export interface BugPriority {
+  name: string;
+  lowEquivalent: boolean;
+  /** True once the one edit was started, so a resumed step never repeats it. */
+  editTried: boolean;
+}
+
 export interface SeedLedger {
   version: 1;
   seedId: string;
@@ -34,6 +41,8 @@ export interface SeedLedger {
   engineeringProjectKey: string;
   items: Record<string, LedgerItem>;
   observedSla?: ObservedSla;
+  /** The sample bug's priority after the read-back and the one edit. Absent in a ledger written before it was recorded. */
+  bugPriority?: BugPriority;
   updatedAtMs: number;
 }
 

@@ -53,6 +53,8 @@ interface MockOptions {
   requestTypes?: { id: string; required: string[] }[];
   issueTypes?: { id: string; name: string; subtask: boolean }[];
   priorities?: string[];
+  /** Statuses the PUT of a priority answers with: the edit is rejected when set. */
+  priorityEditRejected?: boolean;
   searchPageSize?: number;
   organizationUsers?: Record<string, number>;
   userPageSize?: number;
@@ -115,7 +117,7 @@ function jiraWithWrites(options: MockOptions = {}) {
     }
     const metaMatch = /^\/rest\/api\/3\/issue\/createmeta\/([A-Z0-9_]+)\/issuetypes$/.exec(p);
     if (metaMatch) return json({ issueTypes });
-    if (p === '/rest/api/3/priority') return json(priorities.map((name) => ({ name })));
+    if (p === '/rest/api/3/priority') return json(priorities.map((name, index) => ({ id: String(index + 1), name })));
     if (p === '/rest/api/3/field') return json(fieldList);
 
     if (p === '/rest/api/3/issue' && method === 'POST') {
@@ -139,9 +141,17 @@ function jiraWithWrites(options: MockOptions = {}) {
         return noContent();
       }
       if (method === 'PUT') {
-        const sent = body as { update?: { labels: { add: string }[] }; fields?: Record<string, number[]> };
+        const sent = body as { update?: { labels: { add: string }[] }; fields?: Record<string, number[] | { id: string }> };
+        const priorityEdit = sent.fields?.priority as { id: string } | undefined;
+        if (priorityEdit) {
+          if (options.priorityEditRejected) return json({ errors: { priority: 'no' } }, 400);
+          const name = priorities[Number(priorityEdit.id) - 1];
+          if (name === undefined) return json({ errors: { priority: 'unknown' } }, 400);
+          issue.priority = name;
+          return noContent();
+        }
         issue.labels.push(...(sent.update?.labels.map((l) => l.add) ?? []));
-        if (sent.fields?.[ORG_FIELD]) issue.orgIds = sent.fields[ORG_FIELD].map(String);
+        if (sent.fields?.[ORG_FIELD]) issue.orgIds = (sent.fields[ORG_FIELD] as number[]).map(String);
         return noContent();
       }
       const project = projects.find((x) => x.key === issue.projectKey);
@@ -280,6 +290,7 @@ describe('live DemoDataPort runs as the current user (AC-51)', () => {
     await live.findRequestType(SERVICE_DESK_ID);
     await live.findBugIssueType('ENG');
     await live.findPriority(['Low']);
+    await live.findPriorityId('Low');
     const key = await seedRequest(live);
     const org = await live.createOrganization('Acme Analytics [demo]', SERVICE_DESK_ID);
     await live.findOrganizationByName('Acme Analytics [demo]');
@@ -291,6 +302,7 @@ describe('live DemoDataPort runs as the current user (AC-51)', () => {
     await live.findBySummary('SUP', 'Seeded request', 0);
     await live.countOrganizationUsers(org.id);
     await live.deleteOrganization(org.id);
+    await live.setPriority(key, '4');
     await live.deleteIssue(key);
     expect(hoisted.requestJira.mock.calls.length).toBeGreaterThan(10);
     expect(vi.mocked(api.asUser)).toHaveBeenCalledTimes(hoisted.requestJira.mock.calls.length);
@@ -348,6 +360,13 @@ describe('reads', () => {
     expect(await live.findPriority(['Low', 'Minor'])).toBeNull();
   });
 
+  it('findPriorityId returns the site id of a priority by name, case-insensitively, and null for an unknown name', async () => {
+    const { live } = makeLive({ priorities: ['Highest', 'High', 'Medium', 'Niedrig', 'Lowest'] });
+    expect(await live.findPriorityId('niedrig')).toBe('4');
+    expect(await live.findPriorityId('Lowest')).toBe('5');
+    expect(await live.findPriorityId('Low')).toBeNull();
+  });
+
   it('findOrganizationByName reads every page and matches the exact name', async () => {
     const { live } = makeLive({
       organizationPages: [
@@ -391,6 +410,26 @@ describe('writes', () => {
       projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: 'Low',
     });
     expect(issues.get(key)?.priority).toBeNull();
+  });
+
+  it('setPriority sends PUT /issue/{key} with fields.priority.id and nothing else', async () => {
+    const { live, calls, issues } = makeLive();
+    const key = await live.createBug({
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: 'High',
+    });
+    await live.setPriority(key, '4');
+    const edit = calls.find((c) => c.method === 'PUT' && c.path === `/rest/api/3/issue/${key}`);
+    expect(edit?.body).toEqual({ fields: { priority: { id: '4' } } });
+    expect(issues.get(key)?.priority).toBe('Low');
+  });
+
+  it('setPriority throws ApiError when the project rejects the edit, and NotVisibleError for an unknown key', async () => {
+    const { live } = makeLive({ priorityEditRejected: true });
+    const key = await live.createBug({
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: 'High',
+    });
+    await expect(live.setPriority(key, '4')).rejects.toBeInstanceOf(ApiError);
+    await expect(live.setPriority('ENG-9999', '4')).rejects.toBeInstanceOf(NotVisibleError);
   });
 
   it('createRequest posts the summary and description as request field values', async () => {

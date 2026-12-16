@@ -1,5 +1,6 @@
 import type { DemoDataPort, SeedEvidence } from '../../ports/demo-data';
-import { NotVisibleError, rethrowIfNeedsAuthentication, type JiraJsmPort, type ServiceDesk } from '../../ports/jira-jsm';
+import { ApiError, NotVisibleError, rethrowIfNeedsAuthentication, type JiraJsmPort, type ServiceDesk } from '../../ports/jira-jsm';
+import { levelForPriority } from '../../domain/impact';
 import {
   MESSAGES,
   NO_ENGINEERING_PROJECT,
@@ -18,6 +19,7 @@ import {
   SEED_REMOVED,
   SEED_REMOVED_WITH_SKIPPED,
   SEED_REMOVING,
+  seedPriorityWarning,
 } from '../../shared/messages';
 import { SEED_CONCURRENCY, STEP_BUDGET_MS } from '../../config';
 import { mapWithConcurrency } from '../../shared/concurrency';
@@ -60,6 +62,8 @@ export interface SeedStatusView {
   state: 'none' | 'partial' | 'loaded' | 'removing';
   created: { bug?: string; linked: string[]; unlinked: string[]; organizations: string[] };
   observedSla?: ObservedSla;
+  /** The sample bug's final priority; `lowEquivalent` false means the project would not take Low (AC-69, AC-70). */
+  bugPriority?: { name: string; lowEquivalent: boolean };
   blockedReason?: string; // AC-39, AC-41
   /** Issue keys and demo organization names that removal found but could not prove it created, so left unchanged. */
   foundNotDeleted?: string[];
@@ -141,6 +145,8 @@ type LoadPhase = keyof typeof SEED_PHASE_MESSAGES;
 class BlockedError extends Error {}
 
 const BUG_PRIORITY_NAMES = ['Low', 'Lowest', 'Minor', 'Trivial'] as const;
+/** Shown when the sample bug has no priority at all. */
+const NO_PRIORITY_NAME = 'none';
 const linkItemId = (datasetId: string): string => `link:${datasetId}`;
 /** How far before an item's recorded start a recovered issue may have been created (clock and index slack). */
 const RECOVERY_LOOKBACK_MS = 60_000;
@@ -185,6 +191,9 @@ export function createSeeder(d: SeederDeps): Seeder {
       state: ledger ? STATE_OF[ledger.status] : 'none',
       created: createdFrom(ledger),
       ...(ledger?.observedSla ? { observedSla: ledger.observedSla } : {}),
+      ...(ledger?.bugPriority
+        ? { bugPriority: { name: ledger.bugPriority.name, lowEquivalent: ledger.bugPriority.lowEquivalent } }
+        : {}),
       ...(ledger ? { target: targetOf(lists, ledger), startedByYou: isLoadingAdmin(ledger) } : {}),
     };
   }
@@ -365,6 +374,12 @@ export function createSeeder(d: SeederDeps): Seeder {
       if (!spec) throw new Error('Dataset has no bug');
       if (ledger.items[spec.id]) {
         assertSettled(spec.id);
+        const existing = ledger.items[spec.id];
+        if (existing.state === 'unresolved' || !existing.key || ledger.bugPriority?.lowEquivalent) {
+          return { complete: true, count: 0 };
+        }
+        if (overBudget()) return { complete: false, count: 0 };
+        await settlePriority(existing.key);
         return { complete: true, count: 0 };
       }
       if (overBudget()) return { complete: false, count: 0 };
@@ -382,7 +397,42 @@ export function createSeeder(d: SeederDeps): Seeder {
       });
       move(spec.id, 'created', { key });
       await persist();
+      await settlePriority(key);
       return { complete: true, count: 1 };
+    }
+
+    /** Reads the sample bug's priority back as the user and records it with its Low-equivalence. */
+    async function readBugPriority(bugKey: string): Promise<{ name: string; lowEquivalent: boolean }> {
+      const name = (await d.port.getBug(bugKey)).priorityName ?? NO_PRIORITY_NAME;
+      return { name, lowEquivalent: levelForPriority(name) === 'Low' };
+    }
+
+    /**
+     * Reads the sample bug's priority back; when it is not Low-equivalent, tries one edit to Low and reads back again.
+     * `editTried` is saved before the edit, so a step that stops anywhere afterwards only repeats the read-back.
+     * The edit touches only the ledger's own sample bug. A rejected edit is not an error: loading continues.
+     */
+    async function settlePriority(bugKey: string): Promise<void> {
+      let editTried = ledger.bugPriority?.editTried ?? false;
+      let seen = await readBugPriority(bugKey);
+      if (!seen.lowEquivalent && !editTried) {
+        editTried = true;
+        ledger = { ...ledger, bugPriority: { ...seen, editTried }, updatedAtMs: d.clock() };
+        await persist();
+        const lowName = await d.port.findPriority(BUG_PRIORITY_NAMES);
+        const lowId = lowName === null ? null : await d.port.findPriorityId(lowName);
+        if (lowId !== null) {
+          try {
+            await d.port.setPriority(bugKey, lowId);
+          } catch (error) {
+            rethrowIfNeedsAuthentication(error);
+            if (!(error instanceof ApiError || error instanceof NotVisibleError)) throw error;
+          }
+          seen = await readBugPriority(bugKey);
+        }
+      }
+      ledger = { ...ledger, bugPriority: { ...seen, editTried }, updatedAtMs: d.clock() };
+      await persist();
     }
 
     async function requests(): Promise<PhaseResult> {
@@ -538,11 +588,13 @@ export function createSeeder(d: SeederDeps): Seeder {
     const unresolved = Object.values(ledger.items).some(
       (item) => item.kind !== 'shaping' && item.state === 'unresolved',
     );
+    const priorityWarning = ledger.bugPriority && !ledger.bugPriority.lowEquivalent ? seedPriorityWarning(ledger.bugPriority.name) : undefined;
+    const base = unresolved ? SEED_LOADED_WITH_UNRESOLVED : SEED_LOADED;
     return {
       done: true,
       phase: 'done',
-      message: unresolved ? SEED_LOADED_WITH_UNRESOLVED : SEED_LOADED,
-      outcome: unresolved ? 'warning' : 'success',
+      message: priorityWarning ? (unresolved ? `${base} ${priorityWarning}` : priorityWarning) : base,
+      outcome: unresolved || priorityWarning ? 'warning' : 'success',
       status: compose(lists, ledger),
     };
   }

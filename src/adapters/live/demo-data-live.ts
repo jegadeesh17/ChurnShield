@@ -198,6 +198,19 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     return null;
   }
 
+  async findPriorityId(name: string): Promise<string | null> {
+    const response = await request(route`/rest/api/3/priority`);
+    for (const entry of (await readJson(response)) as unknown[]) {
+      const priority = asObject(entry);
+      if (asString(priority.name)?.toLowerCase() === name.toLowerCase()) return asId(priority.id);
+    }
+    return null;
+  }
+
+  async setPriority(key: string, priorityId: string): Promise<void> {
+    await request(route`/rest/api/3/issue/${key}`, put({ fields: { priority: { id: priorityId } } }));
+  }
+
   async createBug(input: CreateBugInput): Promise<string> {
     const fields = {
       project: { key: input.projectKey },

@@ -46,6 +46,9 @@ export const SEED_PHASE_MESSAGES = {
   shaping: 'Adjusting demo SLA clocks.',
   observe: 'Reading the demo bug impact.',
 } as const;
+/** The sample bug could not be set to a Low-equivalent priority; loading still finished. */
+export const seedPriorityWarning = (priorityName: string): string =>
+  `Your project would not let us set priority Low; the sample bug has priority ${priorityName}.`;
 export const SEED_REMOVED = 'Demo data removed.';
 export const SEED_REMOVED_WITH_SKIPPED =
   'Demo data removed. Some items were found but not deleted because they could not be proven to have been created by ChurnShield. They are listed and were left unchanged.';

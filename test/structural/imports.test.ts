@@ -98,7 +98,10 @@ describe('no priority edits', () => {
     expect(adapter).toBeDefined();
     const bodies = callArguments(adapter!.code, 'put');
     expect(bodies.length).toBeGreaterThan(0);
-    expect(bodies.filter((body) => /priority/i.test(body))).toEqual([]);
+    // Only setPriority may edit a priority: one PUT, to the work item itself, with the id as its only field.
+    const mentioning = bodies.filter((body) => /priority/i.test(body));
+    expect(mentioning).toHaveLength(1);
+    expect(mentioning[0].replace(/\s+/g, '')).toBe('{fields:{priority:{id:priorityId}}}');
   });
 
   it('AC-32: no source outside the demo data adapter sets a priority field', () => {
@@ -110,10 +113,11 @@ describe('no priority edits', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('AC-32: the demo data adapter sets priority only when creating the seeded bug', () => {
+  it('AC-32: the demo data adapter sets priority only when creating the seeded bug and in setPriority', () => {
     const adapter = fileNamed('src/adapters/live/demo-data-live.ts');
     const lines = adapter!.code.split('\n').filter((line) => /\bpriority\s*:\s*\{/.test(line));
-    expect(lines).toHaveLength(1);
+    expect(lines).toHaveLength(2);
     expect(adapter!.code).toMatch(/route`\/rest\/api\/3\/issue`,\s*post\(\{ fields: \{ \.\.\.fields, priority/);
+    expect(adapter!.code).toMatch(/async setPriority\(key: string, priorityId: string\)[\s\S]*?put\(\{ fields: \{ priority: \{ id: priorityId \} \} \}\)/);
   });
 });

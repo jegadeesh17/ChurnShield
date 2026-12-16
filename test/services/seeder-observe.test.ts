@@ -150,7 +150,8 @@ describe('seeder observe phase', () => {
     const order = fake.callLog;
     expect(order.lastIndexOf('setSeedMarkers')).toBeLessThan(order.indexOf('moveToWaitingForCustomer'));
     expect(order.lastIndexOf('moveToWaitingForCustomer')).toBeLessThan(order.lastIndexOf('getRequests'));
-    expect(order).not.toContain('getBug');
+    // The bug is read only for the priority read-back right after it is created, never by the observation.
+    expect(order.lastIndexOf('getBug')).toBeLessThan(order.indexOf('createRequest'));
   });
 
   it('leaves the ledger loading and retries the observation on the next step when the read fails', async () => {

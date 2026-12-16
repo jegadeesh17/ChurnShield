@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FAKE_ACCOUNT_ID, FAKE_NOW_MS, InMemoryJiraJsm } from '../../src/adapters/fake/jira-jsm-fake';
-import { NotVisibleError, TransientApiError } from '../../src/ports/jira-jsm';
+import { ApiError, NotVisibleError, TransientApiError } from '../../src/ports/jira-jsm';
 import { runDemoDataContract } from './demo-data.contract';
 import { SCENARIOS, type ScenarioName } from './scenarios';
 
@@ -57,6 +57,30 @@ describe('in-memory fake demo-data specifics', () => {
       'createBug', 'createRequest', 'createOrganization', 'setSeedMarkers',
       'addPublicComment', 'createRelatesLink', 'deleteIssue', 'deleteOrganization',
     ]);
+  });
+
+  it('ignorePriorityOnCreate gives the bug the default priority, and rejectPriorityEdit makes setPriority fail without changing it', async () => {
+    const fake = make();
+    fake.ignorePriorityOnCreate = true;
+    fake.defaultPriorityName = 'Medium';
+    const key = await fake.createBug({
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: 'Low',
+    });
+    expect((await fake.getBug(key)).priorityName).toBe('Medium');
+    fake.rejectPriorityEdit = true;
+    await expect(fake.setPriority(key, '4')).rejects.toBeInstanceOf(ApiError);
+    expect((await fake.getBug(key)).priorityName).toBe('Medium');
+    expect(fake.writeLog.some((w) => w.method === 'setPriority')).toBe(false);
+  });
+
+  it('setPriority rejects an id the site does not have, and a successful edit is written to the log', async () => {
+    const fake = make();
+    const key = await fake.createBug({
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: 'High',
+    });
+    await expect(fake.setPriority(key, '99')).rejects.toBeInstanceOf(ApiError);
+    await fake.setPriority(key, '4');
+    expect(fake.writeLog.filter((w) => w.method === 'setPriority')).toEqual([{ method: 'setPriority', key, priorityId: '4' }]);
   });
 
   it('deleteIssue also removes the links of the deleted issue', async () => {

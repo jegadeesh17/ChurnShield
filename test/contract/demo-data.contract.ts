@@ -74,6 +74,29 @@ export function runDemoDataContract(
       expect((await port.getBug(key)).priorityName).toBe('Low');
     });
 
+    test(['findPriorityId'], 'findPriorityId returns the id of a priority by name, case-insensitively, and null for an unknown name', async () => {
+      const port = fresh();
+      const lowId = await port.findPriorityId('low');
+      expect(lowId).toEqual(expect.any(String));
+      expect(await port.findPriorityId('LOW')).toBe(lowId);
+      expect(await port.findPriorityId('nonexistent')).toBeNull();
+    });
+
+    test(['createBug', 'findPriorityId', 'setPriority'], 'setPriority changes the priority of a work item and getBug shows it', async () => {
+      const port = fresh();
+      const key = await port.createBug({
+        projectKey: ENG, issueTypeId: '10001', summary: 'Seeded bug', description: 'text', priorityName: 'High',
+      });
+      const lowId = await port.findPriorityId('Low');
+      if (lowId === null) throw new Error('the scenario has no Low priority');
+      await port.setPriority(key, lowId);
+      expect((await port.getBug(key)).priorityName).toBe('Low');
+    });
+
+    test(['setPriority'], 'setPriority throws NotVisibleError for an unknown key', async () => {
+      await expect(fresh().setPriority('ENG-9999', '4')).rejects.toBeInstanceOf(NotVisibleError);
+    });
+
     test(['createRequest'], 'createRequest returns a key in the service project and the request is a service request', async () => {
       const port = fresh();
       const key = await newRequest(port);

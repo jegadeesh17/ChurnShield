@@ -50,7 +50,11 @@ export interface DemoDataPort {
   findBugIssueType(projectKey: string): Promise<IssueTypeRef | null>;
   /** The first of `names` (case-insensitive) that exists on the site, as the site spells it. */
   findPriority(names: readonly string[]): Promise<string | null>;
+  /** The id the site gives the priority called `name` (case-insensitive), or null when it has none. */
+  findPriorityId(name: string): Promise<string | null>;
   createBug(input: CreateBugInput): Promise<string>;
+  /** Sets the priority of a work item the seeder created. Throws ApiError when the project rejects the edit. */
+  setPriority(key: string, priorityId: string): Promise<void>;
   createRequest(input: CreateRequestInput): Promise<string>;
   /** Sets the demo labels, the churnshield-seed property and, when given, the Organizations field. */
   setSeedMarkers(key: string, markers: SeedMarkers): Promise<void>;
