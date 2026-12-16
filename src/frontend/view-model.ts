@@ -7,6 +7,10 @@ import { MAX_LINKED_KEYS, MAX_LINKED_REQUESTS } from '../config';
 export const VIEWER_NOTICE = 'Figures are based on customer requests you can view.';
 export const MISMATCH_TEXT = 'Priority mismatch';
 export const NO_RUNNING_SLA = 'No running SLA';
+/** AC-74: with some SLAs hidden from the viewer, "none running" would claim more than the viewer can know. */
+export const NO_RUNNING_SLA_VISIBLE = 'No running SLA visible to you';
+/** AC-65: which way a mismatch points, under the sentence that names the priority and the level. */
+export const MISMATCH_DIRECTION_TEXT = 'Customer impact is higher than the Jira priority suggests.';
 export const NO_ORGANIZATION = 'No organization';
 export const NOT_APPLICABLE = 'Not applicable';
 
@@ -80,10 +84,12 @@ function unavailableSlaLine(count: number): string | null {
 /** AC-88: the figures cover at most MAX_LINKED_REQUESTS requests among the first MAX_LINKED_KEYS linked work items. */
 export const TRUNCATED_NOTE = `Some linked items are not included: the figures cover at most ${MAX_LINKED_REQUESTS} customer requests among the first ${MAX_LINKED_KEYS} linked work items.`;
 
+export const NO_LINKED_TITLE = 'No linked customer requests';
+
 /** AC-45 and AC-46: what to say instead of figures when no open request is linked. */
 function emptyState(openCount: number, resolvedCount: number): { title: string; detail: string | null } | null {
   if (openCount > 0) return null;
-  if (resolvedCount === 0) return { title: 'No linked customer requests', detail: null };
+  if (resolvedCount === 0) return { title: NO_LINKED_TITLE, detail: null };
   return {
     title: 'No open customer requests',
     detail: `${resolvedCount} resolved linked request${resolvedCount === 1 ? '' : 's'}`,
@@ -94,7 +100,7 @@ const SCORED_LEVELS = ['Low', 'Medium', 'High', 'Critical'] as const;
 
 function term(count: number, singular: string, plural: string, weight: number): string | null {
   if (count === 0) return null;
-  return `${count} ${count === 1 ? singular : plural} \u00d7 ${weight}`;
+  return `${count} ${count === 1 ? singular : plural}\u00a0\u00d7\u00a0${weight}`;
 }
 
 /**
@@ -143,7 +149,8 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
       const i = result.impact;
       const nearest = i.nearestBreach;
       const explanation = explainImpact(i, result.priorityName);
-      const nearestBreachText = nearest ? `${nearest.requestKey} in ${formatDuration(nearest.remainingMs)}` : NO_RUNNING_SLA;
+      const noRunningSla = i.unavailableSlaCount > 0 ? NO_RUNNING_SLA_VISIBLE : NO_RUNNING_SLA;
+      const nearestBreachText = nearest ? `${nearest.requestKey} in ${formatDuration(nearest.remainingMs)}` : noRunningSla;
       return {
         kind: 'ok',
         notice,
@@ -171,7 +178,7 @@ export function toPanelViewModel(result: PanelResult): PanelViewModel {
         })),
         noOrganizationText: i.noOrganizationCount > 0 ? `${NO_ORGANIZATION}: ${i.noOrganizationCount}` : null,
         nearestBreachText,
-        nearestBreachLine: nearest ? `Nearest SLA breach: ${nearestBreachText}` : NO_RUNNING_SLA,
+        nearestBreachLine: nearest ? `Nearest SLA breach: ${nearestBreachText}` : noRunningSla,
         rows: i.rows.map((r) => ({
           key: r.key,
           slaLabel: r.slaLabel,
@@ -206,6 +213,24 @@ export interface FindMatchesViewModel {
   helperText: string;
   manualInstruction: string | null;
   manualPrompt: string | null;
+}
+
+/** Whether the panel offers the Find hidden matches button; false until the work item key and Rovo are both known. */
+export function canFindMatches(bugKey: string | null, rovoState: RovoState): boolean {
+  return bugKey !== null && toFindMatchesViewModel(bugKey, rovoState).showButton;
+}
+
+export const EMPTY_POINTS_TO_FIND_MATCHES = `Select "${FIND_MATCHES_LABEL}" below to look for requests that describe the same problem.`;
+export const EMPTY_NOTHING_LINKED = 'No customer requests are linked to this bug yet.';
+
+/**
+ * The detail line of an empty state (AC-45). With nothing linked it points to the button only when the
+ * button is on the page; the caller passes `canFindMatches`, so the text and the button share one state.
+ */
+export function emptyDetailText(empty: { title: string; detail: string | null }, findMatchesAvailable: boolean): string | null {
+  if (empty.detail !== null) return empty.detail;
+  if (empty.title !== NO_LINKED_TITLE) return null;
+  return findMatchesAvailable ? EMPTY_POINTS_TO_FIND_MATCHES : EMPTY_NOTHING_LINKED;
 }
 
 /** Rovo availability never affects the impact figures (AC-43). */

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { computeImpact, type ImpactRequest } from '../../../src/domain/impact';
 import type { PanelResult } from '../../../src/services/impact-service';
 import {
+  canFindMatches,
+  emptyDetailText,
   findMatchesPrompt,
   formatDuration,
   formatEvaluatedAt,
@@ -93,7 +95,7 @@ describe('panel view model', () => {
     expect(flagged.mismatchText).toBe('Priority mismatch');
     expect(flagged.mismatchLine).toBe('Jira priority Low suggests Low impact; customer impact is Critical.'); // AC-65
     expect(flagged.whyText).toBe(
-      'Why Critical: 4 open requests \u00d7 1 + 4 organizations \u00d7 2 = 12 (Critical is 12 or more).', // AC-62
+      'Why Critical: 4 open requests\u00a0\u00d7\u00a01 + 4 organizations\u00a0\u00d7\u00a02 = 12 (Critical is 12 or more).', // AC-62
     );
     const clear = okView(ok(many, 'Critical'));
     expect(clear.showMismatch).toBe(false);
@@ -154,6 +156,19 @@ describe('panel view model', () => {
 
   it('shows No running SLA when nothing is running (AC-31)', () => {
     expect(okView(ok([req('SUP-1')])).nearestBreachText).toBe('No running SLA');
+  });
+
+  it('says the running SLA is not visible to you when some SLAs are hidden and none is running (AC-31, AC-74)', () => {
+    const v = okView(ok([req('SUP-1', { sla: { kind: 'unavailable' } }), req('SUP-2')]));
+    expect(v.nearestBreachText).toBe('No running SLA visible to you');
+    expect(v.nearestBreachLine).toBe('No running SLA visible to you');
+  });
+
+  it('still names a visible nearest breach when other SLAs are hidden (AC-31, AC-74)', () => {
+    const v = okView(
+      ok([req('SUP-1', { sla: { kind: 'unavailable' } }), req('R1', { sla: { kind: 'running', breachAtMs: NOW + 45 * 60_000 } })]),
+    );
+    expect(v.nearestBreachLine).toBe('Nearest SLA breach: R1 in 45 m');
   });
 
   it('shows the viewer notice in every state (AC-12)', () => {
@@ -253,6 +268,39 @@ describe('panel view model', () => {
   it('is pure: the same result gives the same view', () => {
     const r = ok([req('SUP-1')]);
     expect(toPanelViewModel(r)).toEqual(toPanelViewModel(r));
+  });
+});
+
+describe('empty state detail follows whether Find hidden matches is available (AC-45)', () => {
+  const none = { title: 'No linked customer requests', detail: null };
+  const POINTER = 'Select "Find hidden matches" below to look for requests that describe the same problem.';
+  const PLAIN = 'No customer requests are linked to this bug yet.';
+
+  it('points to the button when it is available', () => {
+    expect(emptyDetailText(none, true)).toBe(POINTER);
+  });
+
+  it('says only that nothing is linked when the button is not available', () => {
+    expect(emptyDetailText(none, false)).toBe(PLAIN);
+  });
+
+  it('keeps the resolved count for the all-resolved state, whatever the button does', () => {
+    const resolved = { title: 'No open customer requests', detail: '2 resolved linked requests' };
+    expect(emptyDetailText(resolved, true)).toBe('2 resolved linked requests');
+    expect(emptyDetailText(resolved, false)).toBe('2 resolved linked requests');
+  });
+
+  it.each<[RovoState, boolean]>([
+    ['checking', false],
+    ['unavailable', false],
+    ['available', true],
+    ['rejected', true],
+  ])('canFindMatches for Rovo state %s is %s', (state, expected) => {
+    expect(canFindMatches('ENG-1', state)).toBe(expected);
+  });
+
+  it('cannot find matches before the work item key is known', () => {
+    expect(canFindMatches(null, 'available')).toBe(false);
   });
 });
 

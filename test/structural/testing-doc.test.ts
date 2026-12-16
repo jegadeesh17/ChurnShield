@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { TRUNCATED_NOTE } from '../../src/frontend/view-model';
+import { SEED_MARKERS_REJECTED, seedOrganizationExists, seedProjectNotVisible } from '../../src/shared/messages';
 
 const read = (relative: string): string => readFileSync(resolve(__dirname, '../..', relative), 'utf8');
 
@@ -181,5 +183,19 @@ describe('demo video script (AC-55)', () => {
     expect(pauses).toBe(Number(stated[3]));
     expect(Math.abs(seconds - Number(stated[4]))).toBeLessThan(1);
     expect(Math.abs((words / 140) * 60 + pauses - Number(stated[4]))).toBeLessThan(0.1);
+  });
+});
+
+describe('testing instructions quote the messages a test site may meet (AC-75, AC-81, AC-82, AC-88)', () => {
+  it('lists the organization-exists, markers-rejected, project-not-visible and truncation texts word for word', () => {
+    expect(doc).toContain('## Messages you may see');
+    expect(doc).toContain(seedOrganizationExists('<name>'));
+    expect(doc).toContain(SEED_MARKERS_REJECTED);
+    expect(doc).toContain(seedProjectNotVisible('<KEY>'));
+    expect(doc).toContain(TRUNCATED_NOTE);
+  });
+
+  it('describes the optional SLA-not-visible segment of the observed SLA line (AC-74)', () => {
+    expect(doc).toContain('", N SLA not visible"');
   });
 });

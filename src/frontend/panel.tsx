@@ -2,10 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ForgeReconciler, { Button, Inline, SectionMessage, Spinner, Stack, Text } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import type { PanelResult } from '../services/impact-service';
-import { toPanelViewModel, type PanelViewModel } from './view-model';
+import { canFindMatches, emptyDetailText, toPanelViewModel, type PanelViewModel } from './view-model';
 import { ImpactSummary } from './components/ImpactSummary';
 import { RequestTable } from './components/RequestTable';
-import { FindMatches } from './components/FindMatches';
+import { FindMatches, useFindMatchesState } from './components/FindMatches';
 
 const REFRESH_THROTTLE_MS = 10_000;
 
@@ -14,6 +14,7 @@ const App = () => {
   const [loading, setLoading] = useState(true);
   const [cooling, setCooling] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const findMatches = useFindMatchesState();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -39,6 +40,12 @@ const App = () => {
 
   if (vm === null) return <Spinner label="Loading customer impact" />;
 
+  // The empty state names the button only when the button is on the page, so both read the same Rovo state.
+  const detail =
+    vm.kind === 'ok' && vm.empty
+      ? emptyDetailText(vm.empty, canFindMatches(findMatches.bugKey, findMatches.rovoState))
+      : null;
+
   return (
     <Stack space="space.200">
       {vm.kind === 'info' ? (
@@ -57,7 +64,8 @@ const App = () => {
       {vm.kind === 'ok' ? (
         vm.empty ? (
           <SectionMessage appearance="information" title={vm.empty.title}>
-            {vm.empty.detail ? <Text>{vm.empty.detail}</Text> : null}
+            {detail ? <Text>{detail}</Text> : null}
+            {vm.truncatedNote ? <Text>{vm.truncatedNote}</Text> : null}
           </SectionMessage>
         ) : (
           <>
@@ -66,7 +74,7 @@ const App = () => {
           </>
         )
       ) : null}
-      {vm.kind === 'ok' ? <FindMatches /> : null}
+      {vm.kind === 'ok' ? <FindMatches state={findMatches} /> : null}
       <Text>{vm.notice}</Text>
       {vm.kind === 'ok' ? <Text>{vm.evaluatedAtText}</Text> : null}
       <Inline space="space.100" alignBlock="center">

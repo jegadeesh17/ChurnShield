@@ -101,7 +101,20 @@ export const NOTICE_TITLES = {
   refused: 'Not completed',
   error: 'Something went wrong',
   working: 'Still working',
+  /** The page cannot load demo data until something outside the app changes (AC-75, AC-81, AC-82). */
+  blocked: 'Demo data cannot be loaded yet',
+  /** The load finished, but the sample bug kept a priority above Low (AC-70). */
+  priorityWarning: 'Sample bug priority is not Low',
 } as const;
+
+/** The step a user ran from the page. */
+export type StepOperation = 'load' | 'remove';
+
+/** AC-85: the one error when a step failed and the status read that followed failed too. */
+export function stepAndStatusFailedText(operation: StepOperation): string {
+  const verb = operation === 'load' ? 'Loading' : 'Removing';
+  return `${verb} demo data failed and the page could not read its status. Select Try again, then run the step again.`;
+}
 
 export const STILL_WORKING_TEXT = 'Still working. Click the button again to continue.';
 
@@ -134,16 +147,33 @@ export interface AdminNotices {
   step: StepNotice | null;
   statusError: string | null;
   blockedText: string | null;
+  /** The AC-70 warning for a sample bug that is not Low; null when there is none or a step notice carries it. */
+  priorityWarningText: string | null;
+}
+
+export interface AdminNoticeInput {
+  step: StepNotice | null;
+  statusError: string | null;
+  blockedText: string | null;
+  priorityWarningText?: string | null;
+  /** The step that produced `step`, so a failed status read can say what failed. */
+  operation?: StepOperation | null;
 }
 
 /**
  * Decides which notices the page shows. A failed status read replaces an error step notice, so one action leaves one
- * error (AC-85). A blocked text that the step notice already carries is shown once (AC-81, AC-82).
+ * error (AC-85); that one error names the step that failed. A blocked text or a priority warning that the step notice
+ * already carries is shown once (AC-70, AC-81, AC-82).
  */
-export function selectNotices(input: AdminNotices): AdminNotices {
-  const step = input.statusError !== null && input.step?.appearance === 'error' ? null : input.step;
+export function selectNotices(input: AdminNoticeInput): AdminNotices {
+  const replaced = input.statusError !== null && input.step?.appearance === 'error';
+  const step = replaced ? null : input.step;
+  const statusError =
+    replaced && input.operation ? stepAndStatusFailedText(input.operation) : input.statusError;
+  const carries = (text: string | null | undefined): boolean => text != null && step !== null && step.text.includes(text);
   const blockedText = step !== null && step.text === input.blockedText ? null : input.blockedText;
-  return { step, statusError: input.statusError, blockedText };
+  const priorityWarningText = carries(input.priorityWarningText) ? null : (input.priorityWarningText ?? null);
+  return { step, statusError, blockedText, priorityWarningText };
 }
 
 export function toAdminViewModel(input: AdminViewInput): AdminViewModel {

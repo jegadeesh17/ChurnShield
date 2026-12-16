@@ -51,7 +51,7 @@ export const SEED_MARKERS_REJECTED =
   "This service project's screens do not allow labels or organizations. Select Remove demo data, then pick a company-managed service project.";
 /** A load stopped because an organization with a demo name exists that the ledger did not record creating (AC-81). */
 export const seedOrganizationExists = (name: string): string =>
-  `An organization named "${name}" already exists and was not created by ChurnShield, so we did not use or delete it. Select Remove demo data, rename that organization in Jira Service Management, then load again.`;
+  `An organization named \u201c${name}\u201d already exists and was not created by ChurnShield, so we did not use or delete it. Select Remove demo data, rename that organization in Jira Service Management, then load again.`;
 /** A load or remove step was refused because the user can no longer browse a project the ledger recorded (AC-82). */
 export const seedProjectNotVisible = (projectKey: string): string =>
   `The demo data is in project ${projectKey}, which you can no longer see. Ask a Jira administrator who can see ${projectKey} to remove it.`;

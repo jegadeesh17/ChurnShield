@@ -1,6 +1,6 @@
 ﻿import React from 'react';
 import { Heading, Inline, Lozenge, SectionMessage, Stack, Text } from '@forge/react';
-import type { PanelViewModel } from '../view-model';
+import { MISMATCH_DIRECTION_TEXT, type PanelViewModel } from '../view-model';
 
 const MAX_ORGANIZATIONS_SHOWN = 5;
 
@@ -25,9 +25,11 @@ export const ImpactSummary = ({ vm }: { vm: OkViewModel }) => (
       </Lozenge>
     </Inline>
     {vm.whyText ? <Text>{vm.whyText}</Text> : null}
+    {vm.truncatedNote ? <Text>{vm.truncatedNote}</Text> : null}
     {vm.showMismatch && vm.mismatchText && vm.mismatchLine ? (
       <SectionMessage appearance="warning" title={vm.mismatchText}>
         <Text>{vm.mismatchLine}</Text>
+        <Text>{MISMATCH_DIRECTION_TEXT}</Text>
       </SectionMessage>
     ) : null}
     {vm.priorityNote ? <Text>{vm.priorityNote}</Text> : null}
@@ -46,6 +48,5 @@ export const ImpactSummary = ({ vm }: { vm: OkViewModel }) => (
       <Text>{`+${vm.organizations.length - MAX_ORGANIZATIONS_SHOWN} more`}</Text>
     ) : null}
     {vm.noOrganizationText ? <Text>{vm.noOrganizationText}</Text> : null}
-    {vm.truncatedNote ? <Text>{vm.truncatedNote}</Text> : null}
   </Stack>
 );

@@ -315,7 +315,30 @@ describe('selectNotices (AC-85)', () => {
       step: null,
       statusError: 'Reading failed.',
       blockedText: null,
+      priorityWarningText: null,
     });
+  });
+
+  it.each([
+    ['load', 'Loading demo data failed and the page could not read its status. Select Try again, then run the step again.'],
+    ['remove', 'Removing demo data failed and the page could not read its status. Select Try again, then run the step again.'],
+  ] as const)(
+    'AC-85: when the %s step failed and the status read failed too, the one notice names both',
+    (operation, text) => {
+      const out = selectNotices({ step: stepError, statusError: 'Reading failed.', blockedText: null, operation });
+      expect(out.step).toBeNull();
+      expect(out.statusError).toBe(text);
+    },
+  );
+
+  it('AC-85: a failed status read with no failed step keeps its own text', () => {
+    const out = selectNotices({ step: null, statusError: 'Reading failed.', blockedText: null, operation: 'load' });
+    expect(out.statusError).toBe('Reading failed.');
+  });
+
+  it('AC-85: a status error next to a step that did not fail keeps its own text', () => {
+    const out = selectNotices({ step: stepOk, statusError: 'Reading failed.', blockedText: null, operation: 'load' });
+    expect(out.statusError).toBe('Reading failed.');
   });
 
   it('keeps a step notice that is not an error next to a status error', () => {
@@ -327,10 +350,35 @@ describe('selectNotices (AC-85)', () => {
   });
 
   it('AC-81: shows the blocked text once when the step notice already carries it', () => {
-    const refused: StepNotice = { appearance: 'error', title: 'Not completed', text: 'An organization named "X [demo]" already exists.' };
+    const refused: StepNotice = { appearance: 'error', title: 'Not completed', text: 'An organization named \u201cX [demo]\u201d already exists.' };
     const out = selectNotices({ step: refused, statusError: null, blockedText: refused.text });
     expect(out.step).toBe(refused);
     expect(out.blockedText).toBeNull();
+  });
+
+  it('AC-70: shows the priority warning once when the step notice already carries it', () => {
+    const warning = 'Your project would not let us set priority Low; the sample bug has priority Medium.';
+    const carried: StepNotice = { appearance: 'warning', title: 'Completed with items to review', text: warning };
+    const withOther: StepNotice = {
+      appearance: 'warning',
+      title: 'Completed with items to review',
+      text: `Demo data loaded, but some items could not be verified. ${warning}`,
+    };
+    expect(selectNotices({ step: carried, statusError: null, blockedText: null, priorityWarningText: warning }).priorityWarningText).toBeNull();
+    expect(selectNotices({ step: withOther, statusError: null, blockedText: null, priorityWarningText: warning }).priorityWarningText).toBeNull();
+  });
+
+  it('AC-70: shows the priority warning when no step notice carries it', () => {
+    const warning = 'Your project would not let us set priority Low; the sample bug has priority Medium.';
+    expect(selectNotices({ step: null, statusError: null, blockedText: null, priorityWarningText: warning }).priorityWarningText).toBe(warning);
+    expect(selectNotices({ step: stepOk, statusError: null, blockedText: null, priorityWarningText: warning }).priorityWarningText).toBe(warning);
+  });
+
+  it('AC-70: shows the priority warning when the failed status read replaced the step notice that carried it', () => {
+    const warning = 'Your project would not let us set priority Low; the sample bug has priority Medium.';
+    const carried: StepNotice = { appearance: 'error', title: 'Something went wrong', text: warning };
+    const out = selectNotices({ step: carried, statusError: 'Reading failed.', blockedText: null, priorityWarningText: warning });
+    expect(out.priorityWarningText).toBe(warning);
   });
 
   it('shows the blocked text when no step notice repeats it', () => {

@@ -87,7 +87,7 @@ const demoRequests = (): ImpactRequest[] => [
 // the implementation's strings.
 // ---------------------------------------------------------------------------------------------
 
-const TERM = /^(\d+) (open requests?|breached SLAs?|near-breach SLAs?|organizations?) × (\d+)$/;
+const TERM = /^(\d+) (open requests?|breached SLAs?|near-breach SLAs?|organizations?)\u00a0×\u00a0(\d+)$/;
 
 interface Parsed {
   level: string;
@@ -204,7 +204,7 @@ describe('explainImpact: text (AC-62)', () => {
     const impact = impactOf(demoRequests());
     expect(impact.score).toBe(13);
     expect(explainImpact(impact, 'Low').why).toBe(
-      'Why Critical: 5 open requests × 1 + 4 organizations × 2 = 13 (Critical is 12 or more).',
+      'Why Critical: 5 open requests\u00a0×\u00a01 + 4 organizations\u00a0×\u00a02 = 13 (Critical is 12 or more).',
     );
   });
 
@@ -215,14 +215,14 @@ describe('explainImpact: text (AC-62)', () => {
     ]);
     // 2 open + 1 breached x 3 + 1 near-breach x 2 + 1 organization x 2 = 9
     expect(explainImpact(impact, 'Low').why).toBe(
-      'Why High: 2 open requests × 1 + 1 breached SLA × 3 + 1 near-breach SLA × 2 + 1 organization × 2 = 9 (High is 8 to 11).',
+      'Why High: 2 open requests\u00a0×\u00a01 + 1 breached SLA\u00a0×\u00a03 + 1 near-breach SLA\u00a0×\u00a02 + 1 organization\u00a0×\u00a02 = 9 (High is 8 to 11).',
     );
   });
 
   it('shows only non-zero terms', () => {
     const impact = impactOf([req('SUP-1'), req('SUP-2'), req('SUP-3'), req('SUP-4')]);
     const why = explainImpact(impact, 'Low').why as string;
-    expect(why).toBe('Why Medium: 4 open requests × 1 = 4 (Medium is 4 to 7).');
+    expect(why).toBe('Why Medium: 4 open requests\u00a0×\u00a01 = 4 (Medium is 4 to 7).');
     expect(why).not.toMatch(/breached|near-breach|organization/);
   });
 
@@ -276,7 +276,7 @@ describe('explainImpact: text (AC-62)', () => {
       req('SUP-2', { statusCategory: 'done', organizations: [org(2)] }),
     ]);
     expect(explainImpact(impact, 'Low').why).toBe(
-      'Why Low: 1 open request × 1 + 1 organization × 2 = 3 (Low is 1 to 3).',
+      'Why Low: 1 open request\u00a0×\u00a01 + 1 organization\u00a0×\u00a02 = 3 (Low is 1 to 3).',
     );
   });
 
@@ -309,15 +309,15 @@ describe('explainImpact: singular and plural (AC-64)', () => {
       req('SUP-2', { sla: { kind: 'running', breachAtMs: NOW + H } }),
     ]);
     const why = explainImpact(impact, 'Low').why as string;
-    expect(why).toContain('1 breached SLA × 3');
-    expect(why).toContain('1 near-breach SLA × 2');
-    expect(why).toContain('1 organization × 2');
+    expect(why).toContain('1 breached SLA\u00a0×\u00a03');
+    expect(why).toContain('1 near-breach SLA\u00a0×\u00a02');
+    expect(why).toContain('1 organization\u00a0×\u00a02');
     expect(why).not.toMatch(/1 [a-z-]+ (requests|SLAs|organizations)\b/);
   });
 
   it('uses "1 open request" for a single open request', () => {
     const why = explainImpact(impactOf([req('SUP-1')]), 'Low').why as string;
-    expect(why).toBe('Why Low: 1 open request × 1 = 1 (Low is 1 to 3).');
+    expect(why).toBe('Why Low: 1 open request\u00a0×\u00a01 = 1 (Low is 1 to 3).');
   });
 
   it('uses the plural for counts of 2 or more', () => {
@@ -328,10 +328,10 @@ describe('explainImpact: singular and plural (AC-64)', () => {
       req('SUP-4', { sla: { kind: 'running', breachAtMs: NOW + 2 * H } }),
     ]);
     const why = explainImpact(impact, 'Low').why as string;
-    expect(why).toContain('4 open requests × 1');
-    expect(why).toContain('2 breached SLAs × 3');
-    expect(why).toContain('2 near-breach SLAs × 2');
-    expect(why).toContain('2 organizations × 2');
+    expect(why).toContain('4 open requests\u00a0×\u00a01');
+    expect(why).toContain('2 breached SLAs\u00a0×\u00a03');
+    expect(why).toContain('2 near-breach SLAs\u00a0×\u00a02');
+    expect(why).toContain('2 organizations\u00a0×\u00a02');
   });
 });
 
@@ -405,7 +405,7 @@ describe('panel view model carries the explanation (AC-62, AC-63, AC-65)', () =>
   it('puts why and the mismatch line on the ok view', () => {
     const v = okView(okResult(demoRequests(), 'Low'));
     expect(v.whyText).toBe(
-      'Why Critical: 5 open requests × 1 + 4 organizations × 2 = 13 (Critical is 12 or more).',
+      'Why Critical: 5 open requests\u00a0×\u00a01 + 4 organizations\u00a0×\u00a02 = 13 (Critical is 12 or more).',
     );
     expect(v.mismatchLine).toBe('Jira priority Low suggests Low impact; customer impact is Critical.');
     expect(v.showMismatch).toBe(true);
@@ -435,7 +435,7 @@ describe('ImpactSummary renders the explanation under the level lozenge (AC-62, 
   it('renders the why line and then the mismatch line directly under the lozenge', async () => {
     const r = await mount(React.createElement(ImpactSummary, { vm: view(okResult(demoRequests(), 'Low')) }));
     const texts = textsOf(r);
-    const why = 'Why Critical: 5 open requests × 1 + 4 organizations × 2 = 13 (Critical is 12 or more).';
+    const why = 'Why Critical: 5 open requests\u00a0×\u00a01 + 4 organizations\u00a0×\u00a02 = 13 (Critical is 12 or more).';
     const mismatch = 'Jira priority Low suggests Low impact; customer impact is Critical.';
     expect(texts[0]).toBe(why);
     // the lozenge comes first, then the why line, then the mismatch line, then the counts
@@ -444,6 +444,31 @@ describe('ImpactSummary renders the explanation under the level lozenge (AC-62, 
     expect(full.indexOf(why)).toBeGreaterThan(-1);
     expect(full.indexOf(mismatch)).toBeGreaterThan(full.indexOf(why));
     expect(full.indexOf('Open linked requests')).toBeGreaterThan(full.indexOf(mismatch));
+  });
+
+  it('AC-65: adds a second line saying which way the mismatch points, after the AC-65 sentence', async () => {
+    const r = await mount(React.createElement(ImpactSummary, { vm: view(okResult(demoRequests(), 'Low')) }));
+    const texts = textsOf(r);
+    const sentence = 'Jira priority Low suggests Low impact; customer impact is Critical.';
+    const direction = 'Customer impact is higher than the Jira priority suggests.';
+    expect(texts.indexOf(direction)).toBe(texts.indexOf(sentence) + 1);
+    const notice = byTag(r, 'notice')[0];
+    expect(notice.props.appearance).toBe('warning');
+    expect(notice.props.title).toBe('Priority mismatch');
+    expect(notice.findAll((n) => n.type === 'text').map(textOf)).toEqual([sentence, direction]);
+  });
+
+  it('AC-62: keeps a non-breaking space on both sides of each multiplication sign', async () => {
+    const r = await mount(React.createElement(ImpactSummary, { vm: view(okResult(demoRequests(), 'Low')) }));
+    const why = textsOf(r)[0];
+    expect(why).toContain('requests\u00a0\u00d7\u00a01');
+    expect(why).toContain('organizations\u00a0\u00d7\u00a02');
+    expect(why).not.toMatch(/ \u00d7|\u00d7 /);
+  });
+
+  it('shows no direction line without a mismatch', async () => {
+    const r = await mount(React.createElement(ImpactSummary, { vm: view(okResult(demoRequests(), 'Highest')) }));
+    expect(textOf(r.root)).not.toContain('higher than the Jira priority');
   });
 
   it('renders the why line and no mismatch line when the priority is not recognised', async () => {
@@ -487,7 +512,7 @@ describe('requests whose SLA the viewer cannot see (AC-11, AC-62, AC-74)', () =>
     expect(impact.unavailableSlaCount).toBe(2);
     // 3 open + 1 breached x 3 + 2 organizations x 2 = 10; the hidden SLAs add nothing
     expect(explainImpact(impact, 'Low').why).toBe(
-      'Why High: 3 open requests × 1 + 1 breached SLA × 3 + 2 organizations × 2 = 10 (High is 8 to 11).',
+      'Why High: 3 open requests\u00a0×\u00a01 + 1 breached SLA\u00a0×\u00a03 + 2 organizations\u00a0×\u00a02 = 10 (High is 8 to 11).',
     );
   });
 
@@ -507,6 +532,19 @@ describe('requests whose SLA the viewer cannot see (AC-11, AC-62, AC-74)', () =>
     expect(texts[at - 2]).toBe('Breached: 0');
     expect(texts[at - 1]).toBe('Near breach: 0');
     expect(texts[at + 1]).toBe('Resolved linked requests: 0');
+  });
+
+  it('says "No running SLA visible to you" when SLAs are hidden and none is running (AC-31, AC-74)', async () => {
+    const r = await mount(
+      React.createElement(ImpactSummary, { vm: view(okResult([hidden('SUP-1'), req('SUP-2')])) }),
+    );
+    expect(textsOf(r)).toContain('No running SLA visible to you');
+    expect(textsOf(r)).not.toContain('No running SLA');
+  });
+
+  it('keeps "No running SLA" when no SLA is hidden (AC-31)', async () => {
+    const r = await mount(React.createElement(ImpactSummary, { vm: view(okResult([req('SUP-1')])) }));
+    expect(textsOf(r)).toContain('No running SLA');
   });
 
   it('shows "3 requests" when the count is 3', async () => {
@@ -548,6 +586,14 @@ describe('ImpactSummary shows the truncation note only when items were left out 
   it('shows the note when truncated is true', async () => {
     const r = await mount(React.createElement(ImpactSummary, { vm: view(true) }));
     expect(textsOf(r)).toContain(note);
+  });
+
+  it('places the note directly under the Why line, before the mismatch notice', async () => {
+    const r = await mount(React.createElement(ImpactSummary, { vm: view(true) }));
+    const texts = textsOf(r);
+    expect(texts[0]).toMatch(/^Why Critical:/);
+    expect(texts[1]).toBe(note);
+    expect(textOf(r.root).indexOf(note)).toBeLessThan(textOf(r.root).indexOf('Jira priority Low suggests'));
   });
 
   it('hides the note when truncated is false', async () => {

@@ -55,7 +55,7 @@ If your project would not let ChurnShield set the sample bug's priority to Low, 
 
 ### Where the observed SLA counts appear
 
-The "Observed SLA states" line of the demo data page counts how many of the five matching requests are breached, near breach, on track, paused or without an SLA. These counts are read from your site's own SLA goals when the data loads, so they differ between sites and times of day. Your counts may differ from ours. The impact level and the mismatch below do not depend on them: with breached or near-breach SLAs the score is higher and the level stays Critical.
+The "Observed SLA states" line of the demo data page counts how many of the five matching requests are breached, near breach, on track, paused or without an SLA. When your account cannot read some of those SLAs (for example, it is not an agent on the service project), the line ends with ", N SLA not visible" and leaves them out of the other counts; with none hidden, that segment is absent. These counts are read from your site's own SLA goals when the data loads, so they differ between sites and times of day. Your counts may differ from ours. The impact level and the mismatch below do not depend on them: with breached or near-breach SLAs the score is higher and the level stays Critical.
 
 ## 4. Open the ChurnShield panel (1 minute)
 
@@ -117,6 +117,17 @@ If your site's SLAs are breached or near breach, the score in the "Why Critical"
 1. Go back to the **Get Started** page of ChurnShield (step 3).
 2. Select **Remove demo data**. Removal takes about 1 minute; the page then says "Demo data removed." and "No demo data is loaded."
 3. Removal only deletes what ChurnShield itself recorded when it loaded the data, and any links you made to those requests. Anything else on your site stays untouched.
+
+## Messages you may see
+
+These are the exact texts for the cases a test site is most likely to hit. None of them is a fault in ChurnShield.
+
+| Where | Message | What to do |
+|---|---|---|
+| Demo data page, titled "Demo data cannot be loaded yet" | An organization named “<name>” already exists and was not created by ChurnShield, so we did not use or delete it. Select Remove demo data, rename that organization in Jira Service Management, then load again. | The site already has an organization whose name ends in "[demo]". Rename it in Jira Service Management, then load again. ChurnShield never deletes it. |
+| Demo data page, titled "Demo data cannot be loaded yet" | This service project's screens do not allow labels or organizations. Select Remove demo data, then pick a company-managed service project. | Remove the partly loaded data, then pick a different service project. |
+| Demo data page | The demo data is in project <KEY>, which you can no longer see. Ask a Jira administrator who can see <KEY> to remove it. | Your access to the project changed after the load. Ask an administrator who can see the project to remove the data. |
+| Panel, under the Why line or inside the empty message | Some linked items are not included: the figures cover at most 50 customer requests among the first 200 linked work items. | The bug has more than 200 linked work items. The figures cover only the first 200 keys in key order. |
 
 ## Known limits
 

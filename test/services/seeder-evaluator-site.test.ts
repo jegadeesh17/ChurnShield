@@ -68,7 +68,7 @@ const countWrites = (fake: InMemoryJiraJsm, method: string): number => fake.writ
 const notVisible = (key: string): string =>
   `The demo data is in project ${key}, which you can no longer see. Ask a Jira administrator who can see ${key} to remove it.`;
 const orgExists = (name: string): string =>
-  `An organization named "${name}" already exists and was not created by ChurnShield, so we did not use or delete it. Select Remove demo data, rename that organization in Jira Service Management, then load again.`;
+  `An organization named \u201c${name}\u201d already exists and was not created by ChurnShield, so we did not use or delete it. Select Remove demo data, rename that organization in Jira Service Management, then load again.`;
 
 beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);

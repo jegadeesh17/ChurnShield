@@ -40,7 +40,7 @@ import {
 
 const HOUR = 3_600_000;
 const WHY_CRITICAL_ALL_ON_TRACK =
-  'Why Critical: 5 open requests × 1 + 4 organizations × 2 = 13 (Critical is 12 or more).';
+  'Why Critical: 5 open requests\u00a0×\u00a01 + 4 organizations\u00a0×\u00a02 = 13 (Critical is 12 or more).';
 const MISMATCH_LOW = 'Jira priority Low suggests Low impact; customer impact is Critical.';
 const PRE_EXISTING_LINK = { from: PRE_EXISTING_BUG, to: PRE_EXISTING_REQUEST, type: 'Relates' };
 
@@ -169,7 +169,7 @@ describe('journey 5 and 7: load, find, link, panel and remove through the resolv
     expect(panel.openCountText).toBe('1');
     expect(panel.impactLevel).toBe('Low');
     expect(panel.showMismatch).toBe(false);
-    expect(panel.whyText).toBe('Why Low: 1 open request × 1 + 1 organization × 2 = 3 (Low is 1 to 3).');
+    expect(panel.whyText).toBe('Why Low: 1 open request\u00a0×\u00a01 + 1 organization\u00a0×\u00a02 = 3 (Low is 1 to 3).');
   });
 
   it('AC-11, AC-74, AC-62: a planted request whose SLA the viewer cannot see stays counted, is labelled, and the explanation still adds up', async () => {
@@ -193,7 +193,7 @@ describe('journey 5 and 7: load, find, link, panel and remove through the resolv
     expect(panel.organizationCountText).toBe('4');
     expect(panel.impactLevel).toBe('Critical');
     expect(panel.whyText).toBe(
-      'Why Critical: 5 open requests × 1 + 4 near-breach SLAs × 2 + 4 organizations × 2 = 21 (Critical is 12 or more).',
+      'Why Critical: 5 open requests\u00a0×\u00a01 + 4 near-breach SLAs\u00a0×\u00a02 + 4 organizations\u00a0×\u00a02 = 21 (Critical is 12 or more).',
     );
     const labels = Object.fromEntries(panel.rows.map((r) => [r.key, r.slaLabel]));
     expect(labels[keys.U3]).toBe('SLA not visible to you');
@@ -371,7 +371,8 @@ describe('the testing instructions quote the values the panel shows (AC-53)', ()
     for (const org of panel.organizations) expect(orgRow).toContain(org.name);
     expect(rowOf(section, 'Requests with no organization')).toContain(`"${panel.noOrganizationText ?? ''}"`);
     expect(rowOf(section, 'Impact level (heading "Customer impact")')).toContain(`**${panel.impactLevel}**`);
-    expect(rowOf(section, 'Explanation')).toContain(`"${panel.whyText ?? ''}"`);
+    // The guide quotes the line with ordinary spaces; the panel keeps a non-breaking space either side of the sign.
+    expect(rowOf(section, 'Explanation')).toContain(`"${(panel.whyText ?? '').replaceAll('\u00a0', ' ')}"`);
     const warningRow = rowOf(section, 'Warning');
     expect(warningRow).toContain(`**${panel.mismatchText ?? ''}**`);
     expect(warningRow).toContain(`"${panel.mismatchLine ?? ''}"`);

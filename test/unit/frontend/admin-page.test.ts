@@ -185,6 +185,10 @@ describe('demo data page: one page heading in every state (AC-84)', () => {
 describe('demo data page: at most one error notice (AC-85)', () => {
   const STEP_FAILED = 'Removing demo data failed. Could not load customer requests. Try again.';
   const READ_FAILED = 'Reading demo data status failed. Could not load customer requests. Try again.';
+  const REMOVE_AND_READ_FAILED =
+    'Removing demo data failed and the page could not read its status. Select Try again, then run the step again.';
+  const LOAD_AND_READ_FAILED =
+    'Loading demo data failed and the page could not read its status. Select Try again, then run the step again.';
 
   it('a failed step followed by a failed status re-read shows one error notice, with Try again', async () => {
     let reads = 0;
@@ -199,9 +203,23 @@ describe('demo data page: at most one error notice (AC-85)', () => {
     await press(buttonLabelled(r, 'Remove demo data'));
 
     expect(byTag(r, 'notice')).toHaveLength(1);
-    expect(noticeOf(r)).toMatchObject({ appearance: 'error', text: READ_FAILED });
+    expect(noticeOf(r)).toMatchObject({ appearance: 'error', text: REMOVE_AND_READ_FAILED });
     expect(textsOf(r)).not.toContain(STEP_FAILED);
+    expect(textsOf(r)).not.toContain(READ_FAILED);
     expect(buttonLabelled(r, 'Try again')).toBeDefined();
+  });
+
+  it('a failed load followed by a failed status re-read names the load in the one notice', async () => {
+    let reads = 0;
+    handlers.getSeedStatus = async () => {
+      reads += 1;
+      return reads === 1 ? { ok: true, data: status() } : { ok: false, code: 'transient', message: READ_FAILED };
+    };
+    handlers.seedStep = async () => ({ ok: false, code: 'transient', message: 'Loading demo data failed. Try again.' });
+    const r = await mount(renderedPage());
+    await press(buttonLabelled(r, 'Load demo data'));
+    expect(byTag(r, 'notice')).toHaveLength(1);
+    expect(noticeOf(r)).toMatchObject({ appearance: 'error', text: LOAD_AND_READ_FAILED });
   });
 
   it('a step that throws, then a status read that throws, shows one error notice', async () => {
@@ -217,10 +235,13 @@ describe('demo data page: at most one error notice (AC-85)', () => {
     const r = await mount(renderedPage());
     await press(buttonLabelled(r, 'Remove demo data'));
     expect(byTag(r, 'notice')).toHaveLength(1);
-    expect(noticeOf(r)).toMatchObject({
-      appearance: 'error',
-      text: 'Reading demo data status failed. Something went wrong. Try again.',
-    });
+    expect(noticeOf(r)).toMatchObject({ appearance: 'error', text: REMOVE_AND_READ_FAILED });
+  });
+
+  it('a status read that fails on its own keeps its own text', async () => {
+    handlers.getSeedStatus = async () => ({ ok: false, code: 'transient', message: READ_FAILED });
+    const r = await mount(renderedPage());
+    expect(noticeOf(r)).toMatchObject({ appearance: 'error', text: READ_FAILED });
   });
 
   it('a failed step with a working status re-read keeps the step notice as the only notice', async () => {
@@ -276,12 +297,14 @@ describe('demo data page: blocked outcomes show their text once (AC-75, AC-81, A
     expect(buttonLabelled(r, 'Remove demo data')?.props.isDisabled).toBe(false);
   });
 
-  it('AC-75 / AC-81: a blocked status read shows the reason once as information, not an error', async () => {
+  it('AC-75 / AC-81: a blocked status read shows the reason once as a titled warning, not an error', async () => {
     const text = seedOrganizationExists('Acme Analytics [demo]');
     handlers.getSeedStatus = async () => ({ ok: true, data: blockedStatus(text) });
     const r = await mount(renderedPage());
     expect(countOf(r, text)).toBe(1);
-    expect(byTag(r, 'notice').map((n) => n.props.appearance)).toEqual(['information']);
+    expect(byTag(r, 'notice').map((n) => [n.props.appearance, n.props.title])).toEqual([
+      ['warning', 'Demo data cannot be loaded yet'],
+    ]);
     expect(buttonLabelled(r, 'Load demo data')?.props.isDisabled).toBe(true);
     expect(buttonLabelled(r, 'Remove demo data')?.props.isDisabled).toBe(false);
   });
@@ -290,6 +313,7 @@ describe('demo data page: blocked outcomes show their text once (AC-75, AC-81, A
     handlers.getSeedStatus = async () => ({ ok: true, data: blockedStatus(SEED_MARKERS_REJECTED) });
     const r = await mount(renderedPage());
     expect(countOf(r, SEED_MARKERS_REJECTED)).toBe(1);
+    expect(noticeOf(r)).toMatchObject({ appearance: 'warning', title: 'Demo data cannot be loaded yet' });
     expect(buttonLabelled(r, 'Load demo data')?.props.isDisabled).toBe(true);
     expect(buttonLabelled(r, 'Remove demo data')?.props.isDisabled).toBe(false);
   });
@@ -353,11 +377,31 @@ describe('demo data page: sample bug priority and hidden SLAs (AC-69, AC-70, AC-
     expect(textsOf(r).some((t) => t.includes('would not let us set priority Low'))).toBe(false);
   });
 
-  it('AC-70: shows the priority and the warning when it is not Low-equivalent', async () => {
+  it('AC-70: shows the priority and a titled warning when it is not Low-equivalent', async () => {
     handlers.getSeedStatus = async () => ({ ok: true, data: loaded({ bugPriority: { name: 'Medium', lowEquivalent: false } }) });
     const r = await mount(renderedPage());
     expect(textsOf(r)).toContain('Sample bug priority: Medium');
     expect(textsOf(r).filter((t) => t === WARNING)).toHaveLength(1);
+    expect(byTag(r, 'notice').map((n) => [n.props.appearance, n.props.title])).toEqual([
+      ['warning', 'Sample bug priority is not Low'],
+    ]);
+  });
+
+  it('AC-70: right after a load the warning appears once, in the step notice, not again as a separate notice', async () => {
+    handlers.seedStep = async () => ({
+      ok: true,
+      data: {
+        done: true,
+        phase: 'done',
+        message: WARNING,
+        outcome: 'warning',
+        status: loaded({ bugPriority: { name: 'Medium', lowEquivalent: false } }),
+      },
+    });
+    const r = await mount(renderedPage());
+    await press(buttonLabelled(r, 'Load demo data'));
+    expect(textsOf(r).filter((t) => t === WARNING)).toHaveLength(1);
+    expect(byTag(r, 'notice').map((n) => n.props.title)).toEqual(['Completed with items to review']);
   });
 
   it('shows neither line for an older ledger without a recorded priority', async () => {
