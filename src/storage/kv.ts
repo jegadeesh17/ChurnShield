@@ -4,6 +4,8 @@ import { kvs } from '@forge/kvs';
 export const SEED_LEDGER_KEY = 'seed-ledger-v1';
 export const SEED_LOCK_KEY = 'seed-lock';
 export const ORG_FIELD_CACHE_KEY = 'cache-org-field-id';
+/** `{ desks: { [serviceDeskId]: { eligible, savedAtMs } } }`: ids, a flag and a time only. */
+export const DESK_ELIGIBILITY_CACHE_KEY = 'cache-desk-eligibility';
 
 export interface KeyValueStore {
   get<T>(key: string): Promise<T | undefined>;

@@ -10,4 +10,8 @@ export const MAX_LINK_KEYS = 10;
 export const EXCERPT_CHARS = 300;
 export const STEP_BUDGET_MS = 12_000;
 export const SEED_CONCURRENCY = 3;
+/** Desks whose eligibility is probed at once when the page reads its status. */
+export const PROBE_CONCURRENCY = 3;
+/** How long a probed desk eligibility is reused. */
+export const ELIGIBILITY_CACHE_MS = 600_000;
 export const REQUEST_TIMEOUT_MS = 10_000;

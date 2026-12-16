@@ -29,11 +29,11 @@ import {
   SEED_REMOVING,
   seedPriorityWarning,
 } from '../../shared/messages';
-import { SEED_CONCURRENCY, STEP_BUDGET_MS } from '../../config';
+import { ELIGIBILITY_CACHE_MS, PROBE_CONCURRENCY, SEED_CONCURRENCY, STEP_BUDGET_MS } from '../../config';
 import { mapWithConcurrency } from '../../shared/concurrency';
 import { logEvent } from '../../shared/log';
 import { createImpactService } from '../impact-service';
-import type { KeyValueStore } from '../../storage/kv';
+import { DESK_ELIGIBILITY_CACHE_KEY, type KeyValueStore } from '../../storage/kv';
 import { BUG_ITEM_ID, DATASET, ORGANIZATION_NAMES } from './dataset';
 import {
   acquireLock,
@@ -147,6 +147,23 @@ interface Lists {
   blockedReason?: string;
 }
 
+interface EligibilityEntry {
+  eligible: boolean;
+  savedAtMs: number;
+}
+
+/** Desks known to hold demo data. `complete` is false when a step checked no desk, so an empty list proves nothing. */
+interface EligibleDesks {
+  ids: Set<string>;
+  complete: boolean;
+}
+
+/** Which desk a load or remove step checks, and whether a fresh saved result may stand in for the check. */
+interface StepScope {
+  deskId: string | undefined;
+  reuseFresh: boolean;
+}
+
 type LoadPhase = keyof typeof SEED_PHASE_MESSAGES;
 
 /** Thrown inside a step when the site cannot supply what the dataset needs. */
@@ -162,19 +179,84 @@ const linkItemId = (datasetId: string): string => `link:${datasetId}`;
 const RECOVERY_LOOKBACK_MS = 60_000;
 
 export function createSeeder(d: SeederDeps): Seeder {
-  async function readLists(): Promise<Lists> {
+  /** Reads the saved eligibility of each desk. A missing, corrupt or unexpected value yields no entries. */
+  async function readEligibilityCache(): Promise<Map<string, EligibilityEntry>> {
+    const entries = new Map<string, EligibilityEntry>();
+    const raw = await d.store.get<unknown>(DESK_ELIGIBILITY_CACHE_KEY);
+    if (typeof raw !== 'object' || raw === null) return entries;
+    const desks = (raw as { desks?: unknown }).desks;
+    if (typeof desks !== 'object' || desks === null || Array.isArray(desks)) return entries;
+    for (const [id, entry] of Object.entries(desks)) {
+      if (typeof entry !== 'object' || entry === null) continue;
+      const { eligible, savedAtMs } = entry as Partial<EligibilityEntry>;
+      if (typeof eligible === 'boolean' && typeof savedAtMs === 'number' && Number.isFinite(savedAtMs)) {
+        entries.set(id, { eligible, savedAtMs });
+      }
+    }
+    return entries;
+  }
+
+  /** A saved entry is reused for less than ELIGIBILITY_CACHE_MS; one dated in the future is not trusted. */
+  function isFresh(entry: EligibilityEntry): boolean {
+    const age = d.clock() - entry.savedAtMs;
+    return age >= 0 && age < ELIGIBILITY_CACHE_MS;
+  }
+
+  /** The status read: every desk, reusing fresh saved results and probing the rest three at a time. */
+  async function statusEligibility(desks: readonly ServiceDesk[]): Promise<EligibleDesks> {
+    const cache = await readEligibilityCache();
+    const result = new Map<string, EligibilityEntry>();
+    const stale: ServiceDesk[] = [];
+    for (const desk of desks) {
+      const saved = cache.get(desk.id);
+      if (saved && isFresh(saved)) result.set(desk.id, saved);
+      else stale.push(desk);
+    }
+    if (stale.length > 0) {
+      const probed = await mapWithConcurrency(stale, PROBE_CONCURRENCY, async (desk) => ({
+        id: desk.id,
+        eligible: (await d.port.findRequestType(desk.id)) !== null,
+      }));
+      const savedAtMs = d.clock();
+      for (const { id, eligible } of probed) result.set(id, { eligible, savedAtMs });
+      // One write per call, holding only the desks listed now.
+      await d.store.set(DESK_ELIGIBILITY_CACHE_KEY, { desks: Object.fromEntries(result) });
+    }
+    return { ids: new Set([...result].filter(([, entry]) => entry.eligible).map(([id]) => id)), complete: true };
+  }
+
+  /**
+   * A load or remove step: only the chosen or recorded desk is checked, so a site with many desks costs one probe.
+   * The other desks are listed from saved results for display only. A load always checks its desk; a removal reuses a
+   * fresh saved result.
+   */
+  async function stepEligibility(desks: readonly ServiceDesk[], scope: StepScope): Promise<EligibleDesks> {
+    const cache = await readEligibilityCache();
+    const eligible = new Set(desks.filter((desk) => cache.get(desk.id)?.eligible).map((desk) => desk.id));
+    const focus = scope.deskId;
+    const checked = focus !== undefined && desks.some((desk) => desk.id === focus);
+    if (focus !== undefined && checked) {
+      const saved = cache.get(focus);
+      const ok =
+        scope.reuseFresh && saved && isFresh(saved) ? saved.eligible : (await d.port.findRequestType(focus)) !== null;
+      if (ok) eligible.add(focus);
+      else eligible.delete(focus);
+    }
+    return { ids: eligible, complete: checked };
+  }
+
+  async function readLists(scope?: StepScope): Promise<Lists> {
     if ((await d.port.getJsmStatus()) === 'missing') {
       return { jsm: 'missing', serviceDesks: [], engineeringProjects: [], blockedReason: REQUIRES_JSM };
     }
     const desks = await d.port.listServiceDesks();
-    const eligible: ServiceDesk[] = [];
-    for (const desk of desks) {
-      if ((await d.port.findRequestType(desk.id)) !== null) eligible.push(desk);
-    }
+    const found = scope ? await stepEligibility(desks, scope) : await statusEligibility(desks);
+    const eligible = desks.filter((desk) => found.ids.has(desk.id));
     const engineeringProjects = (await d.port.listCreatableProjects()).map((p) => ({ key: p.key, name: p.name }));
     let blockedReason: string | undefined;
     if (desks.length === 0) blockedReason = NO_SERVICE_PROJECT;
-    else if (eligible.length === 0) blockedReason = NO_REQUEST_TYPE;
+    // A step that checked no desk (no pick, or an unknown one) cannot say the site has no usable request type.
+    else if (eligible.length === 0 && found.complete) blockedReason = NO_REQUEST_TYPE;
     else if (engineeringProjects.length === 0) blockedReason = NO_ENGINEERING_PROJECT;
     return {
       jsm: 'available',
@@ -218,7 +300,9 @@ export function createSeeder(d: SeederDeps): Seeder {
 
   async function loadStep(target?: SeedTarget): Promise<SeedProgress> {
     const startMs = d.clock();
-    const lists = await readLists();
+    // The recorded desk wins over the pick, as the ledger wins over the target below.
+    const recorded = await loadLedger(d.store);
+    const lists = await readLists({ deskId: recorded?.serviceDeskId ?? target?.serviceDeskId, reuseFresh: false });
     const stop = async (phase: string, message: string, outcome: SeedOutcome): Promise<SeedProgress> => ({
       done: true,
       phase,
@@ -647,7 +731,8 @@ export function createSeeder(d: SeederDeps): Seeder {
     evidence.property?.seedId === ledger.seedId && evidence.property.itemId === itemId;
   async function removeStep(): Promise<SeedProgress> {
     const startMs = d.clock();
-    const lists = await readLists();
+    const recorded = await loadLedger(d.store);
+    const lists = await readLists({ deskId: recorded?.serviceDeskId, reuseFresh: true });
     const token = d.newId();
     if (!(await acquireLock(d.store, token, d.clock()))) {
       return {

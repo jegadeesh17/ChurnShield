@@ -307,7 +307,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       .map((p) => ({ key: p.key, name: p.name }));
   }
   async findRequestType(serviceDeskId: string): Promise<string | null> {
-    this.enter('findRequestType');
+    this.enter('findRequestType', serviceDeskId);
     const desk = [...this.projects.values()].find(
       (p) => p.type === 'service_desk' && (p.serviceDeskId ?? p.key) === serviceDeskId,
     );
