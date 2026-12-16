@@ -1,6 +1,12 @@
 import type { Organization, SlaSnapshot, StatusCategory } from './types';
 
-export { NotVisibleError, TransientApiError, ApiError } from './errors';
+export {
+  NotVisibleError,
+  TransientApiError,
+  ApiError,
+  isNeedsAuthentication,
+  rethrowIfNeedsAuthentication,
+} from './errors';
 
 export interface BugView {
   key: string;

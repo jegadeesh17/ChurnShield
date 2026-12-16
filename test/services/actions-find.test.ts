@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NEEDS_AUTHENTICATION_ERR } from '@forge/api/out/api/errors';
 import { InMemoryJiraJsm, type FakeData, type FakeIssue } from '../../src/adapters/fake/jira-jsm-fake';
 import { runFindCandidates, type FindCandidatesDeps } from '../../src/actions/find-candidates';
 import { readActionInput } from '../../src/actions/payload';
@@ -25,6 +26,12 @@ const makePort = (extra: Partial<FakeData> = {}) =>
 const depsWith = (port: InMemoryJiraJsm): FindCandidatesDeps => ({ createPort: () => port });
 
 afterEach(() => vi.restoreAllMocks());
+
+function consentError(): Error {
+  const err = new Error('needs authentication');
+  err.name = NEEDS_AUTHENTICATION_ERR;
+  return err;
+}
 
 describe('readActionInput', () => {
   it('reads top-level inputs', () => {
@@ -102,5 +109,27 @@ describe('findCandidates handler', () => {
     const out = await runFindCandidates({ bugKey: 'ENG-1' }, depsWith(port));
     expect(out.status).toBe('error');
     expect(JSON.stringify(out)).not.toContain('example.com');
+  });
+});
+
+describe('findCandidates consent pass-through', () => {
+  it('AC-66: rethrows the consent error from the adapter factory unchanged and does not log it', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = consentError();
+    const deps: FindCandidatesDeps = {
+      createPort: () => {
+        throw err;
+      },
+    };
+    await expect(runFindCandidates({ bugKey: 'ENG-1' }, deps)).rejects.toBe(err);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('RC-01: any other error still returns the fixed message', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const port = makePort();
+    port.failNext('getBug', new Error('NEEDS_AUTHENTICATION_ERR'));
+    const out = await runFindCandidates({ bugKey: 'ENG-1' }, depsWith(port));
+    expect(out).toEqual({ status: 'error', message: messageFor('unexpected'), candidates: [] });
   });
 });

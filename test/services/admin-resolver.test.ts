@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NEEDS_AUTHENTICATION_ERR } from '@forge/api/out/api/errors';
 import { InMemoryJiraJsm } from '../../src/adapters/fake/jira-jsm-fake';
 import { adminHandler } from '../../src/index';
 import { ApiError, TransientApiError } from '../../src/ports/jira-jsm';
@@ -36,6 +37,12 @@ beforeEach(() => {
   });
 });
 afterEach(() => vi.restoreAllMocks());
+
+function consentError(): Error {
+  const err = new Error('needs authentication');
+  err.name = NEEDS_AUTHENTICATION_ERR;
+  return err;
+}
 
 function data<T>(result: AdminResult<T>): T {
   if (!result.ok) throw new Error(`expected ok, got ${result.code}`);
@@ -205,6 +212,54 @@ describe('admin resolver', () => {
     expect(await removeStep({ context }, deps)).toMatchObject({
       ok: false,
       message: `Removing demo data failed. ${MESSAGES.transient}`,
+    });
+  });
+
+  it('AC-66: all three wrappers rethrow the consent error unchanged and do not log it', async () => {
+    const operations = [
+      (deps: AdminDeps) => getSeedStatus({ context }, deps),
+      (deps: AdminDeps) => seedStep({ context, payload: TARGET }, deps),
+      (deps: AdminDeps) => removeStep({ context }, deps),
+    ];
+    for (const operation of operations) {
+      logged.length = 0;
+      const { fake, deps } = setup();
+      const err = consentError();
+      fake.failNext('isSiteAdmin', err);
+      await expect(operation(deps)).rejects.toBe(err);
+      expect(logged).toEqual([]);
+    }
+  });
+
+  it('AC-66: rethrows the consent error raised after the administrator check', async () => {
+    const { fake, deps } = setup();
+    const err = consentError();
+    fake.failNext('getJsmStatus', err);
+    await expect(getSeedStatus({ context }, deps)).rejects.toBe(err);
+    expect(logged).toEqual([]);
+  });
+
+  it('AC-66: rethrows the consent error when the adapter factory throws it', async () => {
+    const { deps } = setup();
+    const err = consentError();
+    const throwing: AdminDeps = {
+      ...deps,
+      createPort: () => {
+        throw err;
+      },
+    };
+    await expect(getSeedStatus({ context }, throwing)).rejects.toBe(err);
+    expect(logged).toEqual([]);
+  });
+
+  it('RC-01: an error that only mentions the constant keeps its fixed message', async () => {
+    const { fake, deps } = setup();
+    fake.failNext('getJsmStatus', new Error('NEEDS_AUTHENTICATION_ERR'));
+    const result = await getSeedStatus({ context }, deps);
+    expect(result).toEqual({
+      ok: false,
+      code: 'unexpected',
+      message: `Reading demo data status failed. ${MESSAGES.unexpected}`,
     });
   });
 });

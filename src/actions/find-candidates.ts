@@ -1,5 +1,5 @@
 import { LiveJiraJsm } from '../adapters/live/jira-jsm-live';
-import type { JiraJsmPort } from '../ports/jira-jsm';
+import { rethrowIfNeedsAuthentication, type JiraJsmPort } from '../ports/jira-jsm';
 import { createCandidateService, type FindCandidatesOutput } from '../services/candidate-service';
 import { logEvent } from '../shared/log';
 import { messageFor } from '../shared/messages';
@@ -14,7 +14,7 @@ const liveDeps: FindCandidatesDeps = {
   createPort: () => new LiveJiraJsm({ store: new ForgeKvsStore(), clock: () => Date.now() }),
 };
 
-/** Never throws: every failure becomes a fixed message and one log line without free text. */
+/** Every failure becomes a fixed message and one log line without free text; only the platform consent error passes through (ADR-0024). */
 export async function runFindCandidates(payload: unknown, deps: FindCandidatesDeps): Promise<FindCandidatesOutput> {
   try {
     const input = readActionInput(payload);
@@ -23,7 +23,8 @@ export async function runFindCandidates(payload: unknown, deps: FindCandidatesDe
     }
     const service = createCandidateService({ port: deps.createPort() });
     return await service.find({ bugKey: input.bugKey, searchTerms: input.searchTerms });
-  } catch {
+  } catch (err) {
+    rethrowIfNeedsAuthentication(err);
     logEvent('action.error', { code: 'unexpected' });
     return { status: 'error', message: messageFor('unexpected'), candidates: [] };
   }

@@ -1,5 +1,5 @@
 import { LiveJiraJsm } from '../adapters/live/jira-jsm-live';
-import type { JiraJsmPort } from '../ports/jira-jsm';
+import { rethrowIfNeedsAuthentication, type JiraJsmPort } from '../ports/jira-jsm';
 import { createDraftContextService, type DraftContext } from '../services/draft-context-service';
 import { logEvent } from '../shared/log';
 import { messageFor } from '../shared/messages';
@@ -14,7 +14,7 @@ const liveDeps: DraftContextDeps = {
   createPort: () => new LiveJiraJsm({ store: new ForgeKvsStore(), clock: () => Date.now() }),
 };
 
-/** Never throws: every failure becomes a fixed message and one log line without free text. */
+/** Every failure becomes a fixed message and one log line without free text; only the platform consent error passes through (ADR-0024). */
 export async function runGetDraftContext(
   payload: unknown,
   deps: DraftContextDeps,
@@ -23,7 +23,8 @@ export async function runGetDraftContext(
     const input = readActionInput(payload);
     if (input.bugKey === undefined) return { error: messageFor('invalid-input') };
     return await createDraftContextService({ port: deps.createPort() }).get({ bugKey: input.bugKey });
-  } catch {
+  } catch (err) {
+    rethrowIfNeedsAuthentication(err);
     logEvent('action.error', { code: 'unexpected' });
     return { error: messageFor('unexpected') };
   }

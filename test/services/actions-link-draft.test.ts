@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NEEDS_AUTHENTICATION_ERR } from '@forge/api/out/api/errors';
 import { InMemoryJiraJsm, type FakeData, type FakeIssue } from '../../src/adapters/fake/jira-jsm-fake';
 import { runFindCandidates } from '../../src/actions/find-candidates';
 import { runGetDraftContext, type DraftContextDeps } from '../../src/actions/get-draft-context';
@@ -27,6 +28,12 @@ const linkDeps = (port: InMemoryJiraJsm): LinkRequestsDeps => ({ createPort: () 
 const draftDeps = (port: InMemoryJiraJsm): DraftContextDeps => ({ createPort: () => port });
 
 afterEach(() => vi.restoreAllMocks());
+
+function consentError(): Error {
+  const err = new Error('needs authentication');
+  err.name = NEEDS_AUTHENTICATION_ERR;
+  return err;
+}
 
 describe('linkRequests handler', () => {
   it('links the named request from top-level inputs and writes only a link', async () => {
@@ -137,5 +144,47 @@ describe('write behaviour of the action set', () => {
     await runGetDraftContext({ bugKey: 'ENG-1' }, draftDeps(port));
     expect(port.writeLog.length).toBeGreaterThan(0);
     expect(port.writeLog.every((w) => w.method === 'createRelatesLink')).toBe(true);
+  });
+});
+
+describe('link and draft actions consent pass-through', () => {
+  it('AC-66: linkRequests rethrows the consent error unchanged and does not log it', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = consentError();
+    const deps: LinkRequestsDeps = {
+      createPort: () => {
+        throw err;
+      },
+    };
+    await expect(runLinkRequests({ bugKey: 'ENG-1', requestKeys: 'SUP-1' }, deps)).rejects.toBe(err);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('AC-66: getDraftContext rethrows the consent error unchanged and does not log it', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = consentError();
+    const deps: DraftContextDeps = {
+      createPort: () => {
+        throw err;
+      },
+    };
+    await expect(runGetDraftContext({ bugKey: 'ENG-1' }, deps)).rejects.toBe(err);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('RC-01: any other error still returns the fixed message from both actions', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const failing = {
+      createPort: () => {
+        throw new Error('NEEDS_AUTHENTICATION_ERR');
+      },
+    };
+    expect(await runLinkRequests({ bugKey: 'ENG-1', requestKeys: 'SUP-1' }, failing)).toEqual({
+      status: 'error',
+      message: messageFor('unexpected'),
+      linked: [],
+      rejected: [],
+    });
+    expect(await runGetDraftContext({ bugKey: 'ENG-1' }, failing)).toEqual({ error: messageFor('unexpected') });
   });
 });
