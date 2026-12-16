@@ -5,12 +5,14 @@ const MIN_NAME_CHARS = 2;
 const MAX_NAME_CHARS = 200;
 
 const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
-// A run of digits and separators that is not glued to a letter or digit on either side.
-const PHONE_LIKE = /(?<![\p{L}\p{N}])\+?\(?\d[\d\s().-]*\d(?![\p{L}\p{N}])/gu;
-// Dates, times and dotted version numbers. They are cut out of the text before phone matching, so a digit run
-// next to one of them (a date followed by a time or another date) is never merged into it.
+// A run of digits and separators that does not continue a longer digit run. A letter next to the run does not
+// stop it being a phone number ("ph5551234").
+const PHONE_LIKE = /(?<!\p{N})\+?\(?\d[\d\s().-]*\d/gu;
+// Dates, times and v-prefixed dotted version numbers. They are cut out of the text before phone matching, so a digit
+// run next to one of them (a date followed by a time or another date) is never merged into it. Years are 19xx or 20xx,
+// and a dotted version needs its "v", so "01-23-4567" and "1.555.123.4567" stay phone numbers.
 const PROTECTED =
-  /(?<![\p{L}\p{N}])(?:\d{4}-\d{2}-\d{2}|\d{1,2}-\d{1,2}-\d{4}|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}:\d{2}(?::\d{2})?|v?(?<![\p{L}\p{N}]\.)\d+(?:\.\d+){3,})(?![\p{L}\p{N}])/gu;
+  /(?:(?<!\p{N})(?:(?:19|20)\d{2}-\d{2}-\d{2}|\d{1,2}-\d{1,2}-(?:19|20)\d{2}|\d{1,2}\/\d{1,2}\/(?:19|20)\d{2}|\d{1,2}:\d{2}(?::\d{2})?)(?!\p{N})|(?<![\p{L}\p{N}])[vV]\d+(?:\.\d+){3,}(?![\p{L}\p{N}]))/gu;
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -20,7 +22,7 @@ function redactPhones(segment: string): string {
   return segment.replace(PHONE_LIKE, (m) => (m.replace(/\D/g, '').length >= MIN_PHONE_DIGITS ? REDACTED : m));
 }
 
-/** Redacts phone-like runs in `text`, leaving every date, time and dotted version token as it is. */
+/** Redacts phone-like runs in `text`, leaving every date, time and v-prefixed version token as it is. */
 function redactPhonesKeepingDates(text: string): string {
   let out = '';
   let last = 0;
@@ -32,7 +34,7 @@ function redactPhonesKeepingDates(text: string): string {
 }
 
 /**
- * Replaces email addresses, phone-like digit runs (7 or more digits; dates, times and dotted version numbers stay as they are)
+ * Replaces email addresses, phone-like digit runs (7 or more digits; dates, times and v-prefixed dotted version numbers stay as they are)
  * and each listed name with "[redacted]". Names match case-insensitively as whole words, longest first.
  */
 export function redact(text: string, names: readonly string[]): string {

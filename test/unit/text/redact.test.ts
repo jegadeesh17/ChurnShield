@@ -7,9 +7,10 @@ describe('AC-90: phone-like numbers, dates and versions', () => {
     '16/12/2026',
     '12-16-2026',
     'v10.2.3.4567',
-    '10.2.3.4567',
     'version 2.30.0',
-    'build 1.2.3.45678',
+    'build v1.2.3.45678',
+    '2026-12-16T10:30:00.000Z',
+    '2026-12-16T10:30:00',
     'ticket ITS-6338',
     'Shipped on 2026-12-16, then v10.2.3.4567 on 16/12/2026.',
   ])('leaves %j unchanged', (text) => {
@@ -23,6 +24,11 @@ describe('AC-90: phone-like numbers, dates and versions', () => {
     ['0049-30-1234567', '[redacted]'],
     ['(555) 123-4567.', '[redacted].'],
     ['ring +1 (555) 123-4567 or 555.123.4567', 'ring [redacted] or [redacted]'],
+    ['call 1.555.123.4567 now', 'call [redacted] now'],
+    ['+1.555.123.4567', '[redacted]'],
+    ['01-23-4567', '[redacted]'],
+    ['ph5551234', 'ph[redacted]'],
+    ['10.2.3.4567', '[redacted]'],
   ])('redacts the phone number in %j', (text, expected) => {
     expect(redact(text, [])).toBe(expected);
   });
@@ -49,7 +55,7 @@ describe('AC-90: phone-like numbers, dates and versions', () => {
   it('finishes quickly on a long digit-and-space string', () => {
     const started = Date.now();
     const digitsAndSpaces = '1 2 3 4 5 6 7 8 9 0 '.repeat(500).trim();
-    const dotted = `${'1.'.repeat(5000)}x`;
+    const dotted = `v${'1.'.repeat(5000)}x`;
     const dates = '2026-12-16 '.repeat(900);
     expect(redact(digitsAndSpaces, [])).toBe('[redacted]');
     expect(redact(dotted, [])).toBe(dotted);
@@ -57,9 +63,13 @@ describe('AC-90: phone-like numbers, dates and versions', () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 
-  it('does not redact a digit run glued to letters', () => {
-    expect(redact('id abc5551234567', [])).toBe('id abc5551234567');
-    expect(redact('id 5551234567xyz', [])).toBe('id 5551234567xyz');
+  it('redacts a long digit run that is glued to letters', () => {
+    expect(redact('id abc5551234567', [])).toBe('id abc[redacted]');
+    expect(redact('id 5551234567xyz', [])).toBe('id [redacted]xyz');
+  });
+
+  it('leaves a short digit run glued to letters unchanged', () => {
+    expect(redact('ITS-6338 abc123456', [])).toBe('ITS-6338 abc123456');
   });
 });
 
