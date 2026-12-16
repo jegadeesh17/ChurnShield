@@ -203,7 +203,7 @@ export function createCandidateService(d: { port: JiraJsmPort; clock?: () => num
       return {
         status: 'ok',
         message: candidates.length > 0 ? candidatesFoundMessage(candidates.length) : noCandidatesMessage(searched),
-        bug: { key: bug.key, summary: bug.summary },
+        bug: { key: bug.key, summary: redact(bug.summary, names) },
         searched,
         candidates,
       };

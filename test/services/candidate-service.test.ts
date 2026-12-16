@@ -212,6 +212,22 @@ describe('ADR-0020: untrusted, redacted customer text', () => {
     const outside = JSON.stringify({ ...out, candidates: out.candidates.map((c) => ({ ...c, untrustedCustomerText: '' })) });
     for (const secret of ['Jane', 'Acme', 'Globex', 'example', '415', 'loops']) expect(outside).not.toContain(secret);
   });
+  it('AC-89: redacts an email, a phone number and a customer name in the bug summary', async () => {
+    const bugWithContacts: FakeIssue = {
+      ...bug,
+      summary: 'SSO loop for Acme Analytics, mail jane.doe@acme.example or call +1 415 555 0100, seen 2026-12-16',
+    };
+    const port = new InMemoryJiraJsm({
+      projects,
+      issues: [
+        bugWithContacts,
+        req(1, { summary: 'Redirect loop', organizations: [{ id: 'o1', name: 'Acme Analytics' }] }),
+      ],
+      links: [],
+    });
+    const out = await createCandidateService({ port }).find({ bugKey: 'ENG-1' });
+    expect(out.bug).toEqual({ key: 'ENG-1', summary: 'SSO loop for [redacted], mail [redacted] or call [redacted], seen 2026-12-16' });
+  });
   it('cuts the excerpt to 300 characters', async () => {
     const { service } = make([req(1, { summary: 'Redirect loop', description: long })]);
     const out = await service.find({ bugKey: 'ENG-1' });
