@@ -12,6 +12,10 @@ export const STEP_BUDGET_MS = 12_000;
 /** No new per-project candidate search starts once an action has run this long. */
 export const ACTION_BUDGET_MS = 15_000;
 export const SEED_CONCURRENCY = 3;
+/** A holder deletes the demo data lock only when at least this long remains before it expires. */
+export const LOCK_RELEASE_MARGIN_MS = 20_000;
+/** Platform expiry of a claim key made to take over an expired demo data lock. */
+export const LOCK_CLAIM_TTL_SECONDS = 3600;
 /** Desks whose eligibility is probed at once when the page reads its status. */
 export const PROBE_CONCURRENCY = 3;
 /** How long a probed desk eligibility is reused. */

@@ -334,7 +334,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       if (err instanceof BlockedError) return await stop('blocked', MESSAGES.blocked, 'refused');
       throw err;
     } finally {
-      await releaseLock(d.store, token);
+      await releaseLock(d.store, token, d.clock());
     }
   }
 
@@ -749,7 +749,7 @@ export function createSeeder(d: SeederDeps): Seeder {
       if (!ledger) return await removeWithoutLedger(lists);
       return await runRemove(lists, ledger, startMs);
     } finally {
-      await releaseLock(d.store, token);
+      await releaseLock(d.store, token, d.clock());
     }
   }
   /** No ledger means nothing is authorised for deletion. Labelled issues are only reported. */

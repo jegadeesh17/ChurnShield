@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { SEED_LEDGER_KEY, SEED_LOCK_KEY, type KeyValueStore } from '../../storage/kv';
+import { LOCK_CLAIM_TTL_SECONDS, LOCK_RELEASE_MARGIN_MS } from '../../config';
+import {
+  SEED_LEDGER_KEY,
+  SEED_LOCK_CLAIM_PREFIX,
+  SEED_LOCK_KEY,
+  type KeyValueStore,
+} from '../../storage/kv';
 
 export const LOCK_TTL_MS = 60_000;
 
@@ -77,23 +83,63 @@ export function deleteLedger(store: KeyValueStore): Promise<void> {
   return store.delete(SEED_LEDGER_KEY);
 }
 
-/** Writes the lock, then reads it back; true only when our token is the stored one. */
+/** At most this many claim keys are tried for one expired lock (n = 0, 1, 2). */
+const MAX_CLAIMS = 3;
+
+/** A lock value that is not the expected shape counts as expired, so an old or damaged value cannot block forever. */
+function readLock(raw: unknown): SeedLock {
+  const v = raw as Partial<SeedLock> | null | undefined;
+  return {
+    token: typeof v?.token === 'string' ? v.token : 'unknown',
+    expiresAtMs: typeof v?.expiresAtMs === 'number' ? v.expiresAtMs : 0,
+  };
+}
+
+/**
+ * Takes the lock with a create-only write (AC-79). An expired lock is taken over only by the step that creates its
+ * claim key; a claim whose own holder died has expired too, and the next number is tried (AC-80).
+ */
 export async function acquireLock(
   store: KeyValueStore,
   token: string,
   nowMs: number,
 ): Promise<boolean> {
-  const held = await store.get<SeedLock>(SEED_LOCK_KEY);
-  if (held && held.expiresAtMs > nowMs && held.token !== token) return false;
-  await store.set<SeedLock>(SEED_LOCK_KEY, { token, expiresAtMs: nowMs + LOCK_TTL_MS });
-  const stored = await store.get<SeedLock>(SEED_LOCK_KEY);
-  return stored?.token === token;
+  const mine: SeedLock = { token, expiresAtMs: nowMs + LOCK_TTL_MS };
+  const lockOptions = { ttlSeconds: LOCK_TTL_MS / 1000 };
+  // The key can vanish between the failed create and the read (platform expiry), so the create is retried.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (await store.setIfAbsent(SEED_LOCK_KEY, mine, lockOptions)) return true;
+    const raw = await store.get<unknown>(SEED_LOCK_KEY);
+    if (raw === undefined) continue;
+    const held = readLock(raw);
+    if (held.token === token) return true;
+    if (held.expiresAtMs > nowMs) return false;
+    for (let n = 0; n < MAX_CLAIMS; n++) {
+      const claimKey = `${SEED_LOCK_CLAIM_PREFIX}${held.token}-${n}`;
+      if (await store.setIfAbsent(claimKey, mine, { ttlSeconds: LOCK_CLAIM_TTL_SECONDS })) {
+        await store.set(SEED_LOCK_KEY, mine, lockOptions);
+        return true;
+      }
+      const claim = readLock(await store.get<unknown>(claimKey));
+      if (claim.token === token) return true;
+      if (claim.expiresAtMs > nowMs) return false;
+    }
+    return false;
+  }
+  return false;
 }
 
-/** Deletes the lock only when it still carries our token. */
-export async function releaseLock(store: KeyValueStore, token: string): Promise<void> {
-  const held = await store.get<SeedLock>(SEED_LOCK_KEY);
-  if (held?.token === token) await store.delete(SEED_LOCK_KEY);
+/**
+ * Deletes the lock only when it carries our token and at least LOCK_RELEASE_MARGIN_MS remain before it expires;
+ * otherwise it is left to expire, because a short margin means the next holder may already be taking it over.
+ */
+export async function releaseLock(store: KeyValueStore, token: string, nowMs: number): Promise<void> {
+  const raw = await store.get<unknown>(SEED_LOCK_KEY);
+  if (raw === undefined) return;
+  const held = readLock(raw);
+  if (held.token === token && held.expiresAtMs - nowMs >= LOCK_RELEASE_MARGIN_MS) {
+    await store.delete(SEED_LOCK_KEY);
+  }
 }
 
 const ALLOWED: Readonly<Record<LedgerItemState, readonly LedgerItemState[]>> = {

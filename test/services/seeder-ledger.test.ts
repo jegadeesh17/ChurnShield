@@ -123,7 +123,7 @@ describe('seed lock', () => {
     expect(LOCK_TTL_MS).toBe(60_000);
     expect(await acquireLock(store, 'a', 10_000)).toBe(true);
     expect(await store.get(SEED_LOCK_KEY)).toEqual({ token: 'a', expiresAtMs: 70_000 });
-    await releaseLock(store, 'a');
+    await releaseLock(store, 'a', 10_000);
     expect(await store.get(SEED_LOCK_KEY)).toBeUndefined();
   });
 
@@ -141,14 +141,15 @@ describe('seed lock', () => {
     expect(await store.get(SEED_LOCK_KEY)).toEqual({ token: 'b', expiresAtMs: 130_000 });
   });
 
-  it('fails acquire when the read-back shows another token won the race', async () => {
+  it('fails acquire when another token creates the lock first', async () => {
     const inner = new MemoryStore();
     const racing = {
       get: <T>(k: string) => inner.get<T>(k),
       delete: (k: string) => inner.delete(k),
-      set: async <T>(k: string, v: T) => {
-        await inner.set(k, v);
+      set: <T>(k: string, v: T) => inner.set(k, v),
+      setIfAbsent: async <T>(k: string, v: T) => {
         await inner.set(k, { token: 'rival', expiresAtMs: 999_999 });
+        return inner.setIfAbsent(k, v);
       },
     };
     expect(await acquireLock(racing, 'a', 10_000)).toBe(false);
@@ -157,7 +158,7 @@ describe('seed lock', () => {
   it('does not release a lock held by another token', async () => {
     const store = new MemoryStore();
     await acquireLock(store, 'a', 10_000);
-    await releaseLock(store, 'b');
+    await releaseLock(store, 'b', 10_000);
     expect(await store.get(SEED_LOCK_KEY)).toEqual({ token: 'a', expiresAtMs: 70_000 });
   });
 });
