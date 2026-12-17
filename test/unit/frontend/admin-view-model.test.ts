@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { SeedStatusView } from '../../../src/services/seeder/seeder';
-import { REQUIRES_JSM, NO_SERVICE_PROJECT } from '../../../src/shared/messages';
+import {
+  NO_REQUEST_TYPE,
+  NO_SERVICE_PROJECT,
+  REQUIRES_JSM,
+  SEED_BUSY,
+  SEED_MARKERS_REJECTED,
+  SEED_OTHER_ADMIN,
+  SEED_REMOVING,
+  seedProjectNotVisible,
+} from '../../../src/shared/messages';
 import type { AdminResult } from '../../../src/resolvers/admin';
 import type { SeedProgress } from '../../../src/services/seeder/seeder';
 import {
@@ -345,12 +354,19 @@ describe('selectNotices (AC-85)', () => {
     expect(selectNotices({ step: stepOk, statusError: 'Reading failed.', blockedText: null }).step).toBe(stepOk);
   });
 
+  it('a refused step is not a failed step: a status error next to it keeps its own text, as a separate notice', () => {
+    const refused: StepNotice = { appearance: 'warning', title: 'Not completed', text: 'Another demo data operation is running.' };
+    const out = selectNotices({ step: refused, statusError: 'Reading failed.', blockedText: null, operation: 'load' });
+    expect(out.step).toBe(refused);
+    expect(out.statusError).toBe('Reading failed.');
+  });
+
   it('keeps a step error when the status read worked', () => {
     expect(selectNotices({ step: stepError, statusError: null, blockedText: null }).step).toBe(stepError);
   });
 
   it('AC-81: shows the blocked text once when the step notice already carries it', () => {
-    const refused: StepNotice = { appearance: 'error', title: 'Not completed', text: 'An organization named \u201cX [demo]\u201d already exists.' };
+    const refused: StepNotice = { appearance: 'warning', title: 'Not completed', text: 'An organization named \u201cX [demo]\u201d already exists.' };
     const out = selectNotices({ step: refused, statusError: null, blockedText: refused.text });
     expect(out.step).toBe(refused);
     expect(out.blockedText).toBeNull();
@@ -409,10 +425,10 @@ describe('toStepNotice', () => {
     });
   });
 
-  it('refused outcome is an error notice with a neutral title that does not claim nothing changed', () => {
+  it('refused outcome is a warning notice with a neutral title that does not claim nothing changed', () => {
     const notice = toStepNotice(step('refused', 'Another demo data operation is running. Try again in a minute.', 'busy'));
     expect(notice).toEqual({
-      appearance: 'error',
+      appearance: 'warning',
       title: 'Not completed',
       text: 'Another demo data operation is running. Try again in a minute.',
     });
@@ -424,12 +440,29 @@ describe('toStepNotice', () => {
     const text = 'Demo data loaded.';
     expect(toStepNotice(step('success', text)).appearance).toBe('success');
     expect(toStepNotice(step('warning', text)).appearance).toBe('warning');
-    expect(toStepNotice(step('refused', text)).appearance).toBe('error');
+    expect(toStepNotice(step('refused', text)).appearance).toBe('warning');
+  });
+
+  it.each([
+    ['blocked', 'An organization named \u201cAcme Analytics [demo]\u201d already exists.'],
+    ['blocked', SEED_MARKERS_REJECTED],
+    ['blocked', REQUIRES_JSM],
+    ['project-not-visible', seedProjectNotVisible('ITS')],
+    ['busy', SEED_BUSY],
+    ['removing', SEED_REMOVING],
+    ['other-admin', SEED_OTHER_ADMIN],
+    ['blocked', NO_REQUEST_TYPE],
+  ])('a step refused for a setup reason (%s) is a warning titled "Not completed" with its own text', (phase, message) => {
+    expect(toStepNotice(step('refused', message, phase))).toEqual({
+      appearance: 'warning',
+      title: 'Not completed',
+      text: message,
+    });
   });
 
   it('an invalid project choice says to choose both projects, not to check issue keys', () => {
     const notice = toStepNotice(step('refused', 'The request was not valid. Check the issue keys and try again.', 'invalid'));
-    expect(notice.appearance).toBe('error');
+    expect(notice.appearance).toBe('warning');
     expect(notice.text).toBe('Choose a service project and an engineering project, then load again.');
     expect(notice.text).not.toContain('issue keys');
   });
@@ -441,6 +474,14 @@ describe('toStepNotice', () => {
       text: 'Only Jira administrators can manage demo data.',
     });
   });
+
+  it.each(['transient', 'api-error', 'unexpected', 'not-visible'] as const)(
+    'a failed step (error envelope %s) stays an error notice',
+    (code) => {
+      const notice = toStepNotice({ ok: false, code, message: 'Loading demo data failed. Try again.' });
+      expect(notice).toEqual({ appearance: 'error', title: 'Something went wrong', text: 'Loading demo data failed. Try again.' });
+    },
+  );
 
   it('an invalid-input error envelope also avoids the issue-key wording', () => {
     const notice = toStepNotice({

@@ -120,7 +120,8 @@ export const STILL_WORKING_TEXT = 'Still working. Click the button again to cont
 
 /**
  * The notice for a finished step. The appearance follows the step's `outcome` and the resolver's error envelope,
- * never the message text. A refusal is titled neutrally: a load blocked part-way can already have created items.
+ * never the message text. A refusal is a warning titled neutrally: a load blocked part-way can already have created
+ * items. Only a failed step (the error envelope) is an error.
  */
 export function toStepNotice(result: AdminResult<SeedProgress>): StepNotice {
   if (!result.ok) {
@@ -134,9 +135,10 @@ export function toStepNotice(result: AdminResult<SeedProgress>): StepNotice {
     case 'warning':
       return { appearance: 'warning', title: NOTICE_TITLES.warning, text: message };
     case 'refused':
-      // This page has no issue keys; the seeder's fixed invalid-input text would point at the wrong thing.
+      // A refusal asks the administrator to fix the setup first, so it is amber like the blocked-status notice;
+      // only a step that failed is red. This page has no issue keys, so the seeder's invalid-input text is replaced.
       return {
-        appearance: 'error',
+        appearance: 'warning',
         title: NOTICE_TITLES.refused,
         text: phase === 'invalid' ? CHOOSE_PROJECTS_TEXT : message,
       };

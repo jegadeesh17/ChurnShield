@@ -1,7 +1,16 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminResult } from '../../../src/resolvers/admin';
 import type { SeedProgress, SeedStatusView } from '../../../src/services/seeder/seeder';
-import { REQUIRES_JSM, seedOrganizationExists, seedProjectNotVisible, SEED_MARKERS_REJECTED } from '../../../src/shared/messages';
+import {
+  NO_REQUEST_TYPE,
+  REQUIRES_JSM,
+  seedOrganizationExists,
+  seedProjectNotVisible,
+  SEED_BUSY,
+  SEED_MARKERS_REJECTED,
+  SEED_OTHER_ADMIN,
+  SEED_REMOVING,
+} from '../../../src/shared/messages';
 import { buttonLabelled, byTag, mount, press, renderedPage, textOf, textsOf } from './forge-ui-stub';
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -62,7 +71,7 @@ describe('demo data page: step notice', () => {
   it.each([
     ['success', 'success', 'Completed', 'Demo data loaded.'],
     ['warning', 'warning', 'Completed with items to review', 'Demo data loaded, but some items could not be verified.'],
-    ['refused', 'error', 'Not completed', 'Another demo data operation is running. Try again in a minute.'],
+    ['refused', 'warning', 'Not completed', 'Another demo data operation is running. Try again in a minute.'],
   ] as const)('outcome %s gives a %s notice titled "%s"', async (outcome, appearance, title, message) => {
     handlers.seedStep = async () => progress(outcome, message);
     const r = await mount(renderedPage());
@@ -76,7 +85,7 @@ describe('demo data page: step notice', () => {
     const r = await mount(renderedPage());
     await press(buttonLabelled(r, 'Load demo data'));
     const notice = noticeOf(r);
-    expect(notice?.appearance).toBe('error');
+    expect(notice?.appearance).toBe('warning');
     expect(notice?.text).toBe('Choose a service project and an engineering project, then load again.');
   });
 
@@ -268,6 +277,58 @@ describe('demo data page: at most one error notice (AC-85)', () => {
     expect(byTag(r, 'notice')).toHaveLength(1);
     expect(noticeOf(r)).toMatchObject({ appearance: 'error', text: STEP_FAILED });
     expect(buttonLabelled(r, 'Try again')).toBeUndefined();
+  });
+});
+
+describe('demo data page: a refused step is a warning, a failed step is an error', () => {
+  const refusals = [
+    ['organization already exists', 'seedStep', 'blocked', seedOrganizationExists('Acme Analytics [demo]')],
+    ['markers rejected', 'seedStep', 'blocked', SEED_MARKERS_REJECTED],
+    ['Jira Service Management missing', 'seedStep', 'blocked', REQUIRES_JSM],
+    ['no eligible service desk', 'seedStep', 'blocked', NO_REQUEST_TYPE],
+    ['project not visible on load', 'seedStep', 'project-not-visible', seedProjectNotVisible('ITS')],
+    ['project not visible on remove', 'removeStep', 'project-not-visible', seedProjectNotVisible('ITS')],
+    ['another load running', 'seedStep', 'busy', SEED_BUSY],
+    ['another removal running', 'removeStep', 'busy', SEED_BUSY],
+    ['removal in progress', 'seedStep', 'removing', SEED_REMOVING],
+    ['started by another admin', 'seedStep', 'other-admin', SEED_OTHER_ADMIN],
+  ] as const;
+
+  it.each(refusals)('%s: one amber notice with its own text', async (_kind, step, phase, text) => {
+    handlers.getSeedStatus = async () => ({ ok: true, data: status({ state: 'loaded', target: TARGET, startedByYou: true }) });
+    handlers[step] = async () => progress('refused', text, phase);
+    const r = await mount(renderedPage());
+    await press(buttonLabelled(r, step === 'seedStep' ? 'Load demo data' : 'Remove demo data'));
+    expect(byTag(r, 'notice').map((n) => [n.props.appearance, n.props.title])).toEqual([['warning', 'Not completed']]);
+    expect(noticeOf(r)?.text).toBe(text);
+  });
+
+  it('a failed step, with the status read working again, is one red notice', async () => {
+    handlers.seedStep = async () => ({ ok: false, code: 'unexpected', message: 'Loading demo data failed. Try again.' });
+    const r = await mount(renderedPage());
+    await press(buttonLabelled(r, 'Load demo data'));
+    expect(byTag(r, 'notice').map((n) => [n.props.appearance, n.props.title])).toEqual([['error', 'Something went wrong']]);
+  });
+
+  it('a failed step followed by a failed status read is still one red notice', async () => {
+    let reads = 0;
+    handlers.getSeedStatus = async () => {
+      reads += 1;
+      return reads === 1 ? { ok: true, data: status() } : { ok: false, code: 'unexpected', message: 'Reading failed.' };
+    };
+    handlers.seedStep = async () => ({ ok: false, code: 'transient', message: 'Loading demo data failed. Try again.' });
+    const r = await mount(renderedPage());
+    await press(buttonLabelled(r, 'Load demo data'));
+    expect(byTag(r, 'notice').map((n) => n.props.appearance)).toEqual(['error']);
+  });
+
+  it('a blocked status read and a refused step name the same wording in amber, once', async () => {
+    const text = seedOrganizationExists('Acme Analytics [demo]');
+    handlers.seedStep = async () => progress('refused', text, 'blocked');
+    handlers.getSeedStatus = async () => ({ ok: true, data: status() });
+    const r = await mount(renderedPage());
+    await press(buttonLabelled(r, 'Load demo data'));
+    expect(byTag(r, 'notice').map((n) => n.props.appearance)).toEqual(['warning']);
   });
 });
 
