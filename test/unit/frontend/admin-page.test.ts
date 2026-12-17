@@ -176,6 +176,15 @@ describe('demo data page: one page heading in every state (AC-84)', () => {
     expect(byTag(r, 'heading')).toHaveLength(0);
   });
 
+  it('the subtitle describes requests about the same problem, not linked and unlinked ones (AC-53)', async () => {
+    handlers.getSeedStatus = async () => ({ ok: true, data: status() });
+    const r = await mount(renderedPage());
+    expect(textsOf(r)).toContain(
+      'Load a sample bug and customer requests that describe the same problem, then remove them when you are done.',
+    );
+    expect(textsOf(r).some((t) => /unlinked/i.test(t))).toBe(false);
+  });
+
   it('a not-admin refusal shows its message once and no controls', async () => {
     handlers.getSeedStatus = async () => ({ ok: false, code: 'not-admin', message: NOT_ADMIN });
     const r = await mount(renderedPage());

@@ -80,7 +80,7 @@ function createdLinesFrom(status: SeedStatusView): string[] {
   if (bug) lines.push(`Bug: ${bug}`);
   if (status.bugPriority) lines.push(`Sample bug priority: ${status.bugPriority.name}`);
   if (linked.length > 0) lines.push(`Linked requests: ${linked.join(', ')}`);
-  if (unlinked.length > 0) lines.push(`Unlinked requests: ${unlinked.join(', ')}`);
+  if (unlinked.length > 0) lines.push(`Customer requests: ${unlinked.join(', ')}`);
   if (organizations.length > 0) lines.push(`Organizations: ${organizations.join(', ')}`);
   if (status.observedSla) lines.push(formatObservedSla(status.observedSla));
   return lines;

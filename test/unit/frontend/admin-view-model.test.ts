@@ -234,7 +234,7 @@ describe('toAdminViewModel', () => {
     expect(vm.pickersEnabled).toBe(false);
   });
 
-  it('loaded: lists the bug, linked and unlinked keys, organizations and observed SLA counts', () => {
+  it('loaded: lists the bug, linked and created request keys, organizations and observed SLA counts', () => {
     const vm = toAdminViewModel({
       status: status({
         state: 'loaded',
@@ -252,7 +252,7 @@ describe('toAdminViewModel', () => {
     expect(vm.createdLines).toEqual([
       'Bug: PLAT-1',
       'Linked requests: ITS-1, ITS-2',
-      'Unlinked requests: ITS-7',
+      'Customer requests: ITS-7',
       'Organizations: Acme Analytics [demo], Globex Retail [demo]',
       'Observed SLA states: 1 breached, 1 near breach, 2 on track, 1 paused, 1 no SLA',
     ]);

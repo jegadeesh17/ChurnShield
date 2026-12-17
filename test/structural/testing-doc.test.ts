@@ -37,6 +37,7 @@ describe('testing instructions', () => {
     '**4**',
     '**1**',
     '**No linked customer requests**',
+    '**Customer requests** (8 keys: the 5 matching requests and the 3 unrelated ones)',
     'Why Critical: 5 open requests × 1 + 4 organizations × 2 = 13 (Critical is 12 or more).',
     'Jira priority Low suggests Low impact; customer impact is Critical.',
   ])('quotes the expected seeded value %s (AC-53)', (value) => {

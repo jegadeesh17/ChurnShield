@@ -45,7 +45,7 @@ The page "ChurnShield demo data" opens. Only Jira administrators can use it.
 1. Pick your service project and your engineering project, then select **Load demo data**.
 2. Wait for "Demo data loaded." Loading takes 1–2 minutes. It creates one sample bug with priority Low, 5 customer requests that describe the same problem as the bug, 3 unrelated requests and 4 demo organizations. **It links nothing**: the bug starts with no linked requests.
 
-When it finishes, the page lists what it created: the **Bug** key, the **Sample bug priority** (Low), the **Unlinked requests** (8 keys: the 5 matching requests and the 3 unrelated ones), the **Organizations** (4) and the **Observed SLA states**. There is no "Linked requests" line yet. Keep this page open: you need the bug key and the request keys. The 5 matching requests are the ones whose summaries describe a sign-in problem.
+When it finishes, the page lists what it created: the **Bug** key, the **Sample bug priority** (Low), the **Customer requests** (8 keys: the 5 matching requests and the 3 unrelated ones), the **Organizations** (4) and the **Observed SLA states**. There is no "Linked requests" line yet. Keep this page open: you need the bug key and the request keys. The 5 matching requests are the ones whose summaries describe a sign-in problem.
 
 Selecting **Load demo data** a second time creates nothing and says "Demo data is already present."
 

@@ -109,7 +109,7 @@ const App = () => {
 
   return (
     <Stack space="space.200">
-      <Text>Load a sample bug with linked and unlinked customer requests, then remove it when you are done.</Text>
+      <Text>Load a sample bug and customer requests that describe the same problem, then remove them when you are done.</Text>
       {shown.step ? (
         <SectionMessage appearance={shown.step.appearance} title={shown.step.title}>
           <Text>{shown.step.text}</Text>
