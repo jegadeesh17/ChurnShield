@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The demo data page shows the outcome of each step in words and colour (completed, completed with items to review, not completed), shows which projects a recorded load uses, and hides the project pickers once a load is recorded (ADR-0023).
 - Demo data loads create, mark and link requests three at a time, bringing a full load to about a minute.
 - Panel copy: readable evaluation time in UTC, "Not applicable" for requests with no remaining SLA time, and correct singular and plural counts.
+- The empty panel points to "Find hidden matches", and the note about linked items left out of the figures shows in every panel state.
+- Demo data page: a step refused because of the site's setup shows as a warning, real failures stay errors, the created requests are listed in key order as "Customer requests", and the subtitle describes the new demo story.
+- Testing guide notes that site automation can resolve the demo requests, and how to start again.
+- Privacy policy and terms name a support contact and the governing law (India).
 
 ### Fixed
 
