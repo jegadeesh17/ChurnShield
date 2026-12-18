@@ -25,7 +25,7 @@ The demo data goes into two projects that must already exist. ChurnShield never 
 
 ## 2. Install (1 to 2 minutes)
 
-1. Open the install link: INSTALL_LINK_PENDING
+1. Open the install link: [Install ChurnShield](https://developer.atlassian.com/console/install/96100143-14bf-4b07-80fd-f5fe4ddc2d92?signature=AYABeA17oyeMmIGSs9cWvNafqGsAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucByZzfVs0pxRzHMLiaLnUG5QAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDENHCd%2By1OIfliWjfgIBEIA7sX7EZrGOl%2BturzbMxykl2Ku%2Fz8GNo8%2BUXCKoNkzAXAC%2BhjmYEtBaxUa6FchM7cAHUjaPptATk5AAafgAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFg23A8a%2F6KR1zu9nd2SThLAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMLBArhP60KC%2BIcEo9AgEQgDtS0QtHWpp23ZT5jcin03zf72C8O6n2YJt1SHtt%2BzGMiATEqpLqfCTsv1v8ZCfuCmoQraQR0rpCU2XbngAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAXRV4p6gecmj6ngkHjDZz6sAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzvrQZopfGd%2BDuxAAACARCAOxfGFxybrQI2zog4FtxZMGqD9rU%2BKTZxOVZnxj8KzYhxYc6qde8VtNcsij9AG0zv2%2Fsuf1LNI0l%2FubgcAgAAAAAMAAAQAAAAAAAAAAAAAAAAAKyDRauouNFmuB5ufDb0bhH%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKT90YTIoDwjITMUk540tqwUuTzYdcAFYfY2U6H4xtHJbhHlnlWA321QOhUSXJ9MA2eBBeOs4I2Hv1RGdg4lpR6A9o%3D&product=jira)
 2. Follow the prompts to choose your Jira site and confirm the install.
 3. The first time ChurnShield reads data as you, Jira may show an "Allow access" prompt for ChurnShield. Accept it. ChurnShield only reads and writes what your own permissions allow. If the Rovo agent later reports an access problem, or Rovo shows no prompt, open the ChurnShield panel once (step 4), allow access there, then try the agent again.
 
@@ -38,7 +38,7 @@ The demo data page is not in the Apps sidebar. Open it in one of two ways.
 1. Go to Jira settings (gear icon) > **Marketplace apps** > **Manage apps**. Jira shows "App management has moved to Administration". Select **Take me there**. Atlassian Administration opens in a new tab on **Connected apps** and may ask you to sign in again.
 2. In the list of installed apps, find **ChurnShield**, open its **...** menu and select **Get Started**.
 
-**By direct link:** GET_STARTED_URL_PENDING. The link has the form `https://<your-site>.atlassian.net/jira/settings/apps/get-started/96100143-14bf-4b07-80fd-f5fe4ddc2d92/<environmentId>`, where `<environmentId>` is the id of the production environment.
+**By direct link:** `https://YOUR-SITE.atlassian.net/jira/settings/apps/get-started/96100143-14bf-4b07-80fd-f5fe4ddc2d92/ff911ce7-716f-4b09-a14f-8db480075a4b` (replace YOUR-SITE with your site name; the production environment id is already filled in). The link has the form `https://<your-site>.atlassian.net/jira/settings/apps/get-started/96100143-14bf-4b07-80fd-f5fe4ddc2d92/<environmentId>`, where `<environmentId>` is the id of the production environment.
 
 The page "ChurnShield demo data" opens. Only Jira administrators can use it.
 
@@ -167,4 +167,4 @@ Tick each line while you follow the steps above. The last column says which acce
 
 ## Status of this guide
 
-The panel and agent values above follow the app's rules and its automated tests. A timed walkthrough of this guide on a fresh site through the production install link is pending, because the install link and the direct Get Started link do not exist yet (INSTALL_LINK_PENDING, GET_STARTED_URL_PENDING). The step 0 wording follows Atlassian's published documentation and has not yet been confirmed on a fresh site. Until the walkthrough is done, the "about 10 minutes" figure is an estimate.
+The panel and agent values above follow the app's rules and its automated tests. A timed walkthrough of this guide on a fresh site through the production install link is pending. The step 0 wording follows Atlassian's published documentation and has not yet been confirmed on a fresh site. Until the walkthrough is done, the "about 10 minutes" figure is an estimate.

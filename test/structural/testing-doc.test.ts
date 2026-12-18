@@ -11,7 +11,7 @@ const submission = read('docs/SUBMISSION.md');
 const readme = read('README.md');
 const script = read('docs/DEMO_VIDEO_SCRIPT.md');
 
-// A placeholder may only be replaced by a real link: removing it without one must fail.
+// The release links must be real: a document without them must fail.
 const REAL_INSTALL_LINK = /https:\/\/developer\.atlassian\.com\/console\/install\/\S+/;
 const REAL_GET_STARTED_LINK = /https:\/\/[\w.-]+\.atlassian\.net\/jira\/settings\/apps\/get-started\/[0-9a-f-]{36}\/[0-9a-f-]{36}/;
 
@@ -98,31 +98,33 @@ describe('testing instructions', () => {
   });
 });
 
-describe('release placeholders stay until a real link replaces them', () => {
+describe('release links are real and the placeholders are gone', () => {
   it.each([
     ['docs/TESTING.md', doc],
     ['docs/SUBMISSION.md', submission],
     ['README.md', readme],
-  ])('%s has the install link or INSTALL_LINK_PENDING', (_name, text) => {
-    expect(text.includes('INSTALL_LINK_PENDING') || REAL_INSTALL_LINK.test(text)).toBe(true);
+  ])('%s has the install link and no INSTALL_LINK_PENDING', (_name, text) => {
+    expect(text).not.toContain('INSTALL_LINK_PENDING');
+    expect(REAL_INSTALL_LINK.test(text)).toBe(true);
   });
 
   it.each([
     ['docs/TESTING.md', doc],
     ['docs/SUBMISSION.md', submission],
     ['README.md', readme],
-  ])('%s has the Get Started link or GET_STARTED_URL_PENDING', (_name, text) => {
-    expect(text.includes('GET_STARTED_URL_PENDING') || REAL_GET_STARTED_LINK.test(text)).toBe(true);
+  ])('%s has the Get Started link and no GET_STARTED_URL_PENDING', (_name, text) => {
+    expect(text).not.toContain('GET_STARTED_URL_PENDING');
+    expect(REAL_GET_STARTED_LINK.test(text)).toBe(true);
   });
 
   it('shows the Get Started link form with the app id in the testing guide', () => {
     expect(doc).toContain('/jira/settings/apps/get-started/96100143-14bf-4b07-80fd-f5fe4ddc2d92/<environmentId>');
   });
 
-  it('the placeholder check rejects a document with neither the placeholder nor a real link', () => {
-    const stripped = doc.replaceAll('GET_STARTED_URL_PENDING', '').replaceAll('INSTALL_LINK_PENDING', '');
-    expect(stripped.includes('INSTALL_LINK_PENDING') || REAL_INSTALL_LINK.test(stripped)).toBe(false);
-    expect(stripped.includes('GET_STARTED_URL_PENDING') || REAL_GET_STARTED_LINK.test(stripped)).toBe(false);
+  it('the link check rejects a document whose links were removed', () => {
+    const stripped = doc.replace(REAL_INSTALL_LINK, '').replace(REAL_GET_STARTED_LINK, '');
+    expect(REAL_INSTALL_LINK.test(stripped)).toBe(false);
+    expect(REAL_GET_STARTED_LINK.test(stripped)).toBe(false);
   });
 });
 
