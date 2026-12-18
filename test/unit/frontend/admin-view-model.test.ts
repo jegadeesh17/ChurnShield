@@ -4,6 +4,7 @@ import {
   NO_REQUEST_TYPE,
   NO_SERVICE_PROJECT,
   REQUIRES_JSM,
+  SEED_ALREADY_PRESENT,
   SEED_BUSY,
   SEED_MARKERS_REJECTED,
   SEED_OTHER_ADMIN,
@@ -184,7 +185,12 @@ describe('toAdminViewModel', () => {
     const vm = toAdminViewModel({ status: status({ state: 'loaded' }), busy: false, ...chosen });
     expect(vm.loadEnabled).toBe(true);
     expect(vm.removeEnabled).toBe(true);
-    expect(vm.stateText).toBe('Demo data is already present.');
+    expect(vm.stateText).toBe('Demo data is loaded.');
+  });
+
+  it('the loaded status line does not repeat the second-load message, so a fresh load does not read as "nothing happened"', () => {
+    const vm = toAdminViewModel({ status: status({ state: 'loaded' }), busy: false, ...chosen });
+    expect(vm.stateText).not.toBe(SEED_ALREADY_PRESENT);
   });
 
   it('removing: Load is disabled with the finish-removing text, Remove resumes', () => {

@@ -12,7 +12,7 @@ ChurnShield needs Jira Service Management, and your account needs access to it. 
 
 1. **The site has no Jira Service Management.** Sign in at admin.atlassian.com, open your organization, then **Products**, and add **Jira Service Management** to your site. Choose the **Free** plan; it is enough for this test. Atlassian describes this in its documentation for adding products to a site.
 2. **Your account must be an agent on the service project you will use.** Open the service project, then **Project settings** > **Access** (or **People**), and check that your account has the **Administrator** or **Service Desk Team** role. The person who creates a service project is its administrator already. On the Free plan JSM allows a small number of agents, so use an administrator account.
-3. Make sure Rovo is turned on for your site. The panel still works without it, but "Find hidden matches" needs it.
+3. Make sure Rovo is turned on for your site: Jira's top bar shows **Ask Rovo**. Some free developer sites do not include Rovo agents. The panel still works without it, but "Find hidden matches" needs it; step 5 explains how to link the requests by hand instead.
 
 If you are not sure, continue with step 1 and come back here if the panel says it needs Jira Service Management.
 
@@ -85,6 +85,8 @@ Eight requests are not linked to the bug. Five describe the same sign-in problem
 
 **Manually:** select **Ask Rovo** in Jira's top bar, select the agent name at the top of the chat ("Change agent"), type "ChurnShield" in **Search agents**, select **ChurnShield** (it is not in the short default list), and type "Find hidden customer requests for bug PLAT-123" with your own bug key. The conversation starters "Find hidden customer requests for a bug" and "Draft a customer-safe update for a bug" are also offered. If the button cannot open Rovo, the panel shows "Open Rovo chat, choose ChurnShield, and paste:" followed by the message to paste.
 
+**Without Rovo:** on the bug, select **Add linked work item**, choose **relates to**, add the five matching request keys from the demo data page and select **Link work items**. Then reload the panel and check the values in step 6. The agent's search, its confirmation card and the draft in step 7 need Rovo.
+
 **Expected:** Usually the five planted requests; it may also list similar requests from your site; link only the demo ones (the keys on the demo data page). The agent shows each request with its key, its summary and a one-line reason and asks which ones to link. For the request that contains instructions, it says in one sentence that a candidate contained instructions it ignored. Nothing is linked yet: reload the panel and it still shows "No linked customer requests".
 
 ## 6. Confirm the links (1 minute)
@@ -140,7 +142,7 @@ These are the exact texts for the cases a test site is most likely to hit. None 
 - **The agent may list more than the demo requests.** It searches all open, unlinked requests you can see, so it can also propose similar requests that already exist on your site. Link only the demo ones.
 - **Site automation can resolve the demo requests.** If your site has automation that resolves or closes requests (for example a scheduled rule), the panel counts the demo requests as resolved and shows "No open customer requests" instead of Critical. Do steps 3 to 8 in one sitting. To start again, select Remove demo data, then Load demo data again.
 - **Drafts depend on the model.** In five test drafts nothing from internal comments or assignees appeared, but five runs cannot rule out a rare slip. Always read the draft before you use it.
-- **Sites without Jira Service Management** (or accounts without access to it) show "ChurnShield needs Jira Service Management, and your account needs access to it." in the panel and on the demo data page, with no error. **Sites without Rovo** still show all panel figures; in place of the "Find hidden matches" button the panel then says "Rovo is not available for you on this site. Find hidden matches needs Rovo."
+- **Sites without Jira Service Management** (or accounts without access to it) show "ChurnShield needs Jira Service Management, and your account needs access to it." in the panel and on the demo data page, with no error. **Sites without Rovo** still show all panel figures; in place of the "Find hidden matches" button the panel then says "Rovo is not available for you on this site. Find hidden matches needs Rovo." Link the requests by hand (step 5, "Without Rovo") to see the panel values.
 
 ## Manual checklist
 
@@ -167,4 +169,4 @@ Tick each line while you follow the steps above. The last column says which acce
 
 ## Status of this guide
 
-The panel and agent values above follow the app's rules and its automated tests. A timed walkthrough of this guide on a fresh site through the production install link is pending. The step 0 wording follows Atlassian's published documentation and has not yet been confirmed on a fresh site. Until the walkthrough is done, the "about 10 minutes" figure is an estimate.
+The panel and agent values above follow the app's rules and its automated tests. On 18 December 2026 we followed this guide on a new site, installed through the production install link. Install, load, the empty panel, the panel values after linking all five, and remove matched this guide; remove left no demo items behind. Install to removal took about 14 minutes, about 5 of them spent creating the two projects. That site had no Rovo, so the five requests were linked by hand there. The agent steps (5 to 7) were then checked with the production install on a second site with Rovo: the agent proposed exactly the five planted requests, named the request that contained instructions, linked only after **Confirm selected**, and the draft named no assignee and was not posted. Step 0 was not needed on that site; its wording follows Atlassian's published documentation.

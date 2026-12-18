@@ -1,6 +1,6 @@
 import type { AdminResult } from '../resolvers/admin';
 import type { SeedProgress, SeedStatusView } from '../services/seeder/seeder';
-import { SEED_ALREADY_PRESENT, SEED_REMOVING, seedPriorityWarning } from '../shared/messages';
+import { SEED_REMOVING, seedPriorityWarning } from '../shared/messages';
 
 export interface PickerOption {
   label: string;
@@ -51,7 +51,7 @@ export const STATUS_FAILED_TEXT = 'Reading demo data status failed. Something we
 const STATE_TEXT: Record<SeedStatusView['state'], string> = {
   none: 'No demo data is loaded.',
   partial: 'Demo data is partly loaded.',
-  loaded: SEED_ALREADY_PRESENT,
+  loaded: 'Demo data is loaded.',
   removing: SEED_REMOVING,
 };
 

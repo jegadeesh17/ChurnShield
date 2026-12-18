@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo data page: a step refused because of the site's setup shows as a warning, real failures stay errors, the created requests are listed in key order as "Customer requests", and the subtitle describes the new demo story.
 - Testing guide notes that site automation can resolve the demo requests, and how to start again.
 - Privacy policy and terms name a support contact and the governing law (India).
+- Testing guide explains how to link the demo requests by hand on a site without Rovo, and records the fresh-site walkthrough.
+- Demo data page status reads "Demo data is loaded." once data is loaded; "Demo data is already present." is kept for a second load that creates nothing.
 
 ### Fixed
 
