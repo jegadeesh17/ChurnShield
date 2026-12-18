@@ -49,6 +49,8 @@ When it finishes, the page lists what it created: the **Bug** key, the **Sample 
 
 Selecting **Load demo data** a second time creates nothing and says "Demo data is already present."
 
+Do steps 3 to 8 in one sitting. If your site has automation that resolves or closes requests, the panel will count them as resolved; select Remove demo data, then Load demo data again.
+
 Once demo data is recorded, the page shows which projects it uses ("Uses <service project> (<KEY>) and <engineering project> (<KEY>).") and hides the project pickers. If a load stops part way (for example, the tab was closed), the page says "Demo data is partly loaded." The administrator who started it sees "Load again to finish it, or remove it." Any other administrator sees that only that administrator can finish it, and that **Remove demo data** works for any Jira administrator.
 
 If your project would not let ChurnShield set the sample bug's priority to Low, the page says "Your project would not let us set priority Low; the sample bug has priority <name>." and the mismatch in step 6 may not appear.
@@ -136,6 +138,7 @@ These are the exact texts for the cases a test site is most likely to hit. None 
 - **SLA states depend on your project's SLA goals** and on working hours. The seeder cannot create a breached SLA or a request without an SLA.
 - **Best with English default priority names.** The mismatch check maps Highest, High, Medium, Low and Lowest. Default priorities that were renamed or translated are recognised by their system id. A custom priority shows "Priority '<name>' is not recognised, so no mismatch check was made." and no mismatch warning.
 - **The agent may list more than the demo requests.** It searches all open, unlinked requests you can see, so it can also propose similar requests that already exist on your site. Link only the demo ones.
+- **Site automation can resolve the demo requests.** If your site has automation that resolves or closes requests (for example a scheduled rule), the panel counts the demo requests as resolved and shows "No open customer requests" instead of Critical. Do steps 3 to 8 in one sitting. To start again, select Remove demo data, then Load demo data again.
 - **Drafts depend on the model.** In five test drafts nothing from internal comments or assignees appeared, but five runs cannot rule out a rare slip. Always read the draft before you use it.
 - **Sites without Jira Service Management** (or accounts without access to it) show "ChurnShield needs Jira Service Management, and your account needs access to it." in the panel and on the demo data page, with no error. **Sites without Rovo** still show all panel figures; in place of the "Find hidden matches" button the panel then says "Rovo is not available for you on this site. Find hidden matches needs Rovo."
 

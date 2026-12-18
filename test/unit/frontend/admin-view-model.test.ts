@@ -258,6 +258,22 @@ describe('toAdminViewModel', () => {
     ]);
   });
 
+  it('lists request keys in project then numeric order without changing the stored order', () => {
+    const unlinked = ['ITS-6365', 'ITS-10', 'ITS-6361'];
+    const linked = ['PAY-2', 'ITS-9', 'ITS-100'];
+    const vm = toAdminViewModel({
+      status: status({
+        state: 'loaded',
+        created: { bug: 'PLAT-1', linked, unlinked, organizations: [] },
+      }),
+      busy: false,
+      ...chosen,
+    });
+    expect(vm.createdLines).toContain('Customer requests: ITS-10, ITS-6361, ITS-6365');
+    expect(vm.createdLines).toContain('Linked requests: ITS-9, ITS-100, PAY-2');
+    expect(unlinked).toEqual(['ITS-6365', 'ITS-10', 'ITS-6361']);
+  });
+
   it('lists items that removal found but did not delete', () => {
     const vm = toAdminViewModel({
       status: status({ foundNotDeleted: ['ITS-9', 'Acme Analytics [demo]'] }),

@@ -74,13 +74,29 @@ export function defaultSelection(status: SeedStatusView): {
   };
 }
 
+/** Splits an issue key into its project key and number; a value that is not a key sorts by its text. */
+function splitIssueKey(key: string): { project: string; number: number } {
+  const match = /^(.*)-(\d+)$/.exec(key);
+  return match ? { project: match[1]!, number: Number(match[2]) } : { project: key, number: 0 };
+}
+
+/** Orders issue keys by project key, then by number (ITS-10 before ITS-6361). Display only: the ledger is not changed. */
+function sortIssueKeys(keys: readonly string[]): string[] {
+  return [...keys].sort((a, b) => {
+    const left = splitIssueKey(a);
+    const right = splitIssueKey(b);
+    if (left.project !== right.project) return left.project < right.project ? -1 : 1;
+    return left.number - right.number;
+  });
+}
+
 function createdLinesFrom(status: SeedStatusView): string[] {
   const { bug, linked, unlinked, organizations } = status.created;
   const lines: string[] = [];
   if (bug) lines.push(`Bug: ${bug}`);
   if (status.bugPriority) lines.push(`Sample bug priority: ${status.bugPriority.name}`);
-  if (linked.length > 0) lines.push(`Linked requests: ${linked.join(', ')}`);
-  if (unlinked.length > 0) lines.push(`Customer requests: ${unlinked.join(', ')}`);
+  if (linked.length > 0) lines.push(`Linked requests: ${sortIssueKeys(linked).join(', ')}`);
+  if (unlinked.length > 0) lines.push(`Customer requests: ${sortIssueKeys(unlinked).join(', ')}`);
   if (organizations.length > 0) lines.push(`Organizations: ${organizations.join(', ')}`);
   if (status.observedSla) lines.push(formatObservedSla(status.observedSla));
   return lines;
