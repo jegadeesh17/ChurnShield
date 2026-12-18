@@ -4,6 +4,7 @@ import {
   ApiError,
   NotVisibleError,
   TransientApiError,
+  rethrowIfNeedsAuthentication,
   type JiraJsmPort,
   type RequestView,
 } from '../ports/jira-jsm';
@@ -25,6 +26,8 @@ export interface LinkOutput {
   message: string;
   linked: string[];
   rejected: { key: string; reason: RejectReason }[];
+  /** Requests that moved to another key, by the key the user gave and the key now in use. */
+  moved: { from: string; to: string }[];
 }
 
 const fail = (status: LinkOutput['status'], code: ErrorCode, linked: string[] = []): LinkOutput => ({
@@ -32,6 +35,7 @@ const fail = (status: LinkOutput['status'], code: ErrorCode, linked: string[] = 
   message: messageFor(code),
   linked,
   rejected: [],
+  moved: [],
 });
 
 function codeFor(err: unknown): { code: ErrorCode; status?: number } {
@@ -59,6 +63,7 @@ export function createLinkService(d: { port: JiraJsmPort }): {
       ...parsed.overLimit.map((key) => ({ key, reason: 'over-limit' as const })),
     ];
     const linked: string[] = [];
+    const moved: LinkOutput['moved'] = [];
     let writeFailure: { code: ErrorCode; status?: number } | undefined;
 
     try {
@@ -85,24 +90,45 @@ export function createLinkService(d: { port: JiraJsmPort }): {
       if (candidates.length > 0) {
         for (const view of await port.getRequests(candidates)) views.set(view.key, view);
       }
-      const accepted: string[] = [];
-      for (const key of candidates) {
-        const view = views.get(key);
-        if (!view) rejected.push({ key, reason: 'not-found-or-not-visible' });
-        else if (!view.isServiceRequest) rejected.push({ key, reason: 'not-a-service-request' });
-        else if (view.statusCategory === 'done') rejected.push({ key, reason: 'resolved' });
-        else if (alreadyLinked.has(key)) rejected.push({ key, reason: 'already-linked' });
-        else accepted.push(key);
+      // `from` is the key the user gave; `to` is the key the request has now. They differ for a moved request.
+      const accepted: { from: string; to: string }[] = [];
+      const seen = new Set<string>();
+      for (const from of candidates) {
+        let view = views.get(from);
+        if (!view) {
+          // Bulk fetch returns a moved request under its new key, so a missing key is read alone to tell
+          // a move from a deleted or invisible request.
+          const alone = await port.getRequests([from]);
+          const only = alone.length === 1 ? alone[0] : undefined;
+          if (only && only.key !== from) {
+            view = only;
+            moved.push({ from, to: only.key });
+          } else {
+            view = only;
+          }
+        }
+        const to = view?.key ?? from;
+        if (!view) rejected.push({ key: from, reason: 'not-found-or-not-visible' });
+        else if (to === bugKey) rejected.push({ key: from, reason: 'is-the-bug' });
+        else if (!view.isServiceRequest) rejected.push({ key: from, reason: 'not-a-service-request' });
+        else if (view.statusCategory === 'done') rejected.push({ key: from, reason: 'resolved' });
+        else if (alreadyLinked.has(to)) rejected.push({ key: from, reason: 'already-linked' });
+        else if (seen.has(to)) rejected.push({ key: from, reason: 'duplicate-in-input' });
+        else {
+          seen.add(to);
+          accepted.push({ from, to });
+        }
       }
 
       // Sequential writes. One key failing never stops the others.
-      for (const key of accepted) {
+      for (const { from, to } of accepted) {
         try {
-          await port.createRelatesLink(bugKey, key);
-          linked.push(key);
+          await port.createRelatesLink(bugKey, to);
+          linked.push(to);
         } catch (err) {
+          rethrowIfNeedsAuthentication(err);
           if (err instanceof NotVisibleError) {
-            rejected.push({ key, reason: 'not-found-or-not-visible' });
+            rejected.push({ key: from, reason: 'not-found-or-not-visible' });
           } else {
             writeFailure ??= codeFor(err);
             logEvent('action.error', { ...writeFailure, issueKey: bugKey });
@@ -110,13 +136,14 @@ export function createLinkService(d: { port: JiraJsmPort }): {
         }
       }
     } catch (err) {
+      rethrowIfNeedsAuthentication(err);
       const { code, status } = codeFor(err);
       logEvent('action.error', { code, status, issueKey: bugKey });
       return fail('error', code, linked);
     }
 
-    if (writeFailure) return { status: 'error', message: messageFor(writeFailure.code), linked, rejected };
-    return { status: 'ok', message: linkResultMessage(linked.length, rejected.length), linked, rejected };
+    if (writeFailure) return { status: 'error', message: messageFor(writeFailure.code), linked, rejected, moved };
+    return { status: 'ok', message: linkResultMessage(linked.length, rejected.length, moved), linked, rejected, moved };
   }
 
   return { link };

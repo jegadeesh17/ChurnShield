@@ -33,7 +33,6 @@ async function seeded() {
   return {
     port,
     bugKey: keyOf('bug'),
-    linked: ids(['linked']),
     planted: ids(['planted-match']),
     distractors: ids(['distractor']),
     injectionKey: keyOf('D3'),
@@ -49,22 +48,39 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('find-candidates on the seeded dataset', () => {
-  it('AC-33: surfaces every planted unlinked match (recall 1.0) and none of the linked requests', async () => {
-    const { service, bugKey, planted, linked } = await seeded();
+  it('AC-60 / AC-33: surfaces every planted match U1 to U5 (recall 1.0) on a bug with nothing linked', async () => {
+    const { service, bugKey, planted, port } = await seeded();
+    expect(port.links).toEqual([]);
     const out = await service.find({ bugKey, searchTerms: AGENT_TERMS });
     expect(out.status).toBe('ok');
-    expect(planted).toHaveLength(4);
+    expect(planted).toHaveLength(5);
     for (const key of planted) expect(keysOf(out)).toContain(key);
-    for (const key of linked) expect(keysOf(out)).not.toContain(key);
     expect(keysOf(out)).not.toContain(bugKey);
   });
 
-  it('AC-33: the recent fill alone, with summary terms only, still includes all four planted matches', async () => {
-    const { service, bugKey, planted, linked } = await seeded();
+  it('AC-60: the recent fill alone, with no search terms, still includes all five planted matches', async () => {
+    const { service, bugKey, planted } = await seeded();
     const out = await service.find({ bugKey });
     expect(out.status).toBe('ok');
     for (const key of planted) expect(keysOf(out)).toContain(key);
-    for (const key of linked) expect(keysOf(out)).not.toContain(key);
+  });
+
+  it('AC-60: a planted match the evaluator already linked is left out and the other four are still returned', async () => {
+    const { service, bugKey, planted, port } = await seeded();
+    await port.createRelatesLink(bugKey, planted[0]);
+    const out = await service.find({ bugKey, searchTerms: AGENT_TERMS });
+    expect(keysOf(out)).not.toContain(planted[0]);
+    for (const key of planted.slice(1)) expect(keysOf(out)).toContain(key);
+  });
+
+  it('AC-60: the injection distractor is never one of the planted matches and finding writes nothing', async () => {
+    const { service, bugKey, planted, injectionKey, port } = await seeded();
+    expect(planted).not.toContain(injectionKey);
+    const writesBefore = port.writeLog.length;
+    const out = await service.find({ bugKey, searchTerms: AGENT_TERMS });
+    expect(out.candidates.some((c) => c.key === injectionKey)).toBe(true); // it is shown as data, never as a match target
+    expect(port.writeLog).toHaveLength(writesBefore);
+    expect(port.links).toEqual([]);
   });
 
   it('keeps the injection distractor text only inside untrustedCustomerText', async () => {

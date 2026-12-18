@@ -3,10 +3,19 @@ import { Button, CodeBlock, Inline, Spinner, Stack, Text } from '@forge/react';
 import { rovo, view } from '@forge/bridge';
 import { FIND_MATCHES_LABEL, findMatchesPrompt, toFindMatchesViewModel, type RovoState } from '../view-model';
 
-export const FindMatches = () => {
+export interface FindMatchesState {
+  bugKey: string | null;
+  rovoState: RovoState;
+  setRovoState: (state: RovoState) => void;
+}
+
+/**
+ * The work item key and Rovo availability, read once. The panel holds this state so the control and the empty
+ * state's pointer to it are decided from the same answer.
+ */
+export function useFindMatchesState(): FindMatchesState {
   const [bugKey, setBugKey] = useState<string | null>(null);
   const [rovoState, setRovoState] = useState<RovoState>('checking');
-  const [opening, setOpening] = useState(false);
 
   useEffect(() => {
     void view
@@ -22,6 +31,13 @@ export const FindMatches = () => {
       // A failed check is not proof that Rovo is missing, so keep the button and the manual route.
       .catch(() => setRovoState('rejected'));
   }, []);
+
+  return { bugKey, rovoState, setRovoState };
+}
+
+export const FindMatches = ({ state }: { state: FindMatchesState }) => {
+  const { bugKey, rovoState, setRovoState } = state;
+  const [opening, setOpening] = useState(false);
 
   if (bugKey === null) return null;
   const vm = toFindMatchesViewModel(bugKey, rovoState);

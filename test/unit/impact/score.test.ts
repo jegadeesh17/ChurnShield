@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeImpact, NEAR_BREACH_THRESHOLD_MS } from '../../../src/domain/impact';
+import { computeImpact, LEVEL_MIN_SCORE, NEAR_BREACH_THRESHOLD_MS, SCORE_WEIGHTS } from '../../../src/domain/impact';
 import type { ImpactRequest, Organization, SlaSnapshot, StatusCategory } from '../../../src/domain/impact';
 
 const NOW = Date.UTC(2026, 11, 15, 10, 0, 0);
@@ -12,8 +12,8 @@ function req(
 ): ImpactRequest {
   return { key, statusCategory: opts.status ?? 'new', sla: opts.sla ?? none, organizations: opts.orgs ?? [] };
 }
-const run = (requests: ImpactRequest[], bugPriorityName: string | null = 'Low') =>
-  computeImpact({ evaluatedAtMs: NOW, bugPriorityName, requests });
+const run = (requests: ImpactRequest[], bugPriorityName: string | null = 'Low', bugPriorityId: string | null = null) =>
+  computeImpact({ evaluatedAtMs: NOW, bugPriorityName, bugPriorityId, requests });
 const running = (ms: number): SlaSnapshot => ({ kind: 'running', breachAtMs: NOW + ms });
 const org = (id: string, name = `Org ${id}`): Organization => ({ id, name });
 
@@ -89,6 +89,62 @@ describe('rule 3: SLA points', () => {
     ]);
     expect(r.breachedCount).toBe(1);
     expect(r.nearBreachCount).toBe(1);
+  });
+});
+
+describe('unavailable SLA: the viewer cannot see it (AC-11, AC-74)', () => {
+  const unavailable: SlaSnapshot = { kind: 'unavailable' };
+
+  it('counts the request as open with the row label and no SLA points', () => {
+    const r = run([req('SUP-1', { sla: unavailable })]);
+    expect(r.openCount).toBe(1);
+    expect(r.unavailableSlaCount).toBe(1);
+    expect(r.rows[0].slaLabel).toBe('SLA not visible to you');
+    expect(r.rows[0].remainingMs).toBeNull();
+    expect(r.score).toBe(1);
+  });
+  it('counts its organizations and leaves the other SLA counts alone', () => {
+    const r = run([req('SUP-1', { sla: unavailable, orgs: [org('a')] })]);
+    expect(r.distinctOrganizationCount).toBe(1);
+    expect(r.score).toBe(SCORE_WEIGHTS.openRequest + SCORE_WEIGHTS.organization);
+    expect([r.breachedCount, r.nearBreachCount, r.pausedCount, r.noSlaCount]).toEqual([0, 0, 0, 0]);
+    expect(r.nearestBreach).toBeNull();
+  });
+  it('scores only the visible SLAs in a mix and counts the unavailable ones', () => {
+    const r = run([
+      req('SUP-1', { sla: { kind: 'breached' } }),
+      req('SUP-2', { sla: running(H) }),
+      req('SUP-3', { sla: unavailable }),
+      req('SUP-4', { sla: unavailable }),
+    ]);
+    expect(r.breachedCount).toBe(1);
+    expect(r.nearBreachCount).toBe(1);
+    expect(r.unavailableSlaCount).toBe(2);
+    expect(r.score).toBe(4 * SCORE_WEIGHTS.openRequest + SCORE_WEIGHTS.breached + SCORE_WEIGHTS.nearBreach);
+  });
+  it('does not count a resolved request as unavailable', () => {
+    const r = run([req('SUP-1', { sla: unavailable, status: 'done' }), req('SUP-2')]);
+    expect(r.unavailableSlaCount).toBe(0);
+    expect(r.resolvedCount).toBe(1);
+  });
+  it('keeps score equal to the sum of the shown terms over a table of mixed inputs (AC-62)', () => {
+    const slas: SlaSnapshot[] = [none, { kind: 'paused' }, { kind: 'breached' }, running(2 * H), running(30 * H), unavailable];
+    for (let n = 0; n < 200; n++) {
+      const requests = Array.from({ length: n % 9 }, (_, i) =>
+        req(`SUP-${i + 1}`, {
+          sla: slas[(n * 7 + i * 3) % slas.length],
+          orgs: i % 3 === 0 ? [] : [org(String((n + i) % 4))],
+          status: (n + i) % 5 === 0 ? 'done' : 'new',
+        }),
+      );
+      const r = run(requests);
+      expect(r.score, `input ${n}`).toBe(
+        r.openCount * SCORE_WEIGHTS.openRequest +
+          r.breachedCount * SCORE_WEIGHTS.breached +
+          r.nearBreachCount * SCORE_WEIGHTS.nearBreach +
+          r.distinctOrganizationCount * SCORE_WEIGHTS.organization,
+      );
+    }
   });
 });
 
@@ -180,15 +236,15 @@ describe('worked example', () => {
   const globex = org('globex', 'Globex Retail [demo]');
   const initech = org('initech', 'Initech Health [demo]');
   const requests = (slas: SlaSnapshot[]): ImpactRequest[] => [
-    req('L1', { sla: slas[0], orgs: [acme] }),
-    req('L2', { sla: slas[1], orgs: [globex] }),
-    req('L3', { sla: slas[2], orgs: [acme] }),
-    req('L4', { sla: slas[3], orgs: [initech] }),
-    req('L5', { sla: slas[4] }),
-    req('L6', { sla: slas[5], orgs: [globex] }),
+    req('R1', { sla: slas[0], orgs: [acme] }),
+    req('R2', { sla: slas[1], orgs: [globex] }),
+    req('R3', { sla: slas[2], orgs: [acme] }),
+    req('R4', { sla: slas[3], orgs: [initech] }),
+    req('R5', { sla: slas[4] }),
+    req('R6', { sla: slas[5], orgs: [globex] }),
   ];
 
-  it('gives score 17, Critical, mismatch, nearest breach L1 in 1 h 30 m', () => {
+  it('gives score 17, Critical, mismatch, nearest breach R1 in 1 h 30 m', () => {
     const r = run(requests([running(1.5 * H), { kind: 'breached' }, running(23 * H), { kind: 'paused' }, none, running(8 * H)]));
     expect(r.score).toBe(17);
     expect(r.level).toBe('Critical');
@@ -200,7 +256,7 @@ describe('worked example', () => {
     expect(r.noSlaCount).toBe(1);
     expect(r.distinctOrganizationCount).toBe(3);
     expect(r.noOrganizationCount).toBe(1);
-    expect(r.nearestBreach).toEqual({ requestKey: 'L1', remainingMs: 1.5 * H });
+    expect(r.nearestBreach).toEqual({ requestKey: 'R1', remainingMs: 1.5 * H });
   });
 
   it('gives score 12, still Critical, with no SLA data', () => {
@@ -208,5 +264,41 @@ describe('worked example', () => {
     expect(r.score).toBe(12);
     expect(r.level).toBe('Critical');
     expect(r.mismatch).toBe(true);
+  });
+});
+
+describe('exported score weights and level thresholds', () => {
+  it('exports the weights and thresholds with their exact values (RC-04)', () => {
+    expect(SCORE_WEIGHTS).toEqual({ openRequest: 1, breached: 3, nearBreach: 2, organization: 2 });
+    expect(LEVEL_MIN_SCORE).toEqual({ Low: 1, Medium: 4, High: 8, Critical: 12 });
+  });
+
+  it('keeps the exported values frozen so they cannot be changed at run time', () => {
+    expect(Object.isFrozen(SCORE_WEIGHTS)).toBe(true);
+    expect(Object.isFrozen(LEVEL_MIN_SCORE)).toBe(true);
+  });
+
+  it('derives the score from the exported weights (RC-04)', () => {
+    const r = run([
+      req('SUP-1', { sla: { kind: 'breached' }, orgs: [org('a')] }),
+      req('SUP-2', { sla: running(H), orgs: [org('b')] }),
+    ]);
+    expect(r.score).toBe(
+      2 * SCORE_WEIGHTS.openRequest + SCORE_WEIGHTS.breached + SCORE_WEIGHTS.nearBreach + 2 * SCORE_WEIGHTS.organization,
+    );
+  });
+
+  it('puts each level boundary exactly at its exported minimum score (RC-04)', () => {
+    const levels = ['Low', 'Medium', 'High', 'Critical'] as const;
+    for (const level of levels) {
+      const min = LEVEL_MIN_SCORE[level];
+      expect(run(Array.from({ length: min }, (_, i) => req(`SUP-${i + 1}`))).level).toBe(level);
+      const below = run(Array.from({ length: min - 1 }, (_, i) => req(`SUP-${i + 1}`))).level;
+      expect(below).not.toBe(level);
+    }
+  });
+
+  it('returns None for an empty request list whatever the thresholds are', () => {
+    expect(run([]).level).toBe('None');
   });
 });

@@ -28,6 +28,7 @@ export function runJiraJsmContract(
       const bug = await makePort('three-linked').getBug(BUG_KEY);
       expect(bug.key).toBe(BUG_KEY);
       expect(bug.priorityName).toBe('Low');
+      expect(bug.priorityId).toBe('4');
       expect(bug.projectType).toBe('software');
       expect([...bug.linkedIssueKeys].sort()).toEqual(['SUP-1', 'SUP-2', 'SUP-3']);
     });
@@ -51,6 +52,11 @@ export function runJiraJsmContract(
     t('getRequests', 'getRequests omits keys that do not exist', async () => {
       const reqs = await makePort('three-linked').getRequests(['SUP-1', 'SUP-999']);
       expect(reqs.map((r) => r.key)).toEqual(['SUP-1']);
+    });
+
+    t('getRequests', 'getRequests returns a repeated key once', async () => {
+      const reqs = await makePort('three-linked').getRequests(['SUP-1', 'SUP-1', 'SUP-2']);
+      expect(reqs.map((r) => r.key)).toEqual(['SUP-1', 'SUP-2']);
     });
 
     t('getRequests', 'getRequests reports resolved requests with the done status category (AC-5)', async () => {

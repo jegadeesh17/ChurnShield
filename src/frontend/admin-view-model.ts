@@ -1,6 +1,6 @@
 import type { AdminResult } from '../resolvers/admin';
 import type { SeedProgress, SeedStatusView } from '../services/seeder/seeder';
-import { SEED_ALREADY_PRESENT, SEED_REMOVING } from '../shared/messages';
+import { SEED_ALREADY_PRESENT, SEED_REMOVING, seedPriorityWarning } from '../shared/messages';
 
 export interface PickerOption {
   label: string;
@@ -35,6 +35,8 @@ export interface AdminViewModel {
   loadEnabled: boolean;
   removeEnabled: boolean;
   createdLines: string[];
+  /** Set when the sample bug ended with a priority that is not Low-equivalent (AC-70). */
+  priorityWarningText: string | null;
   foundNotDeletedText: string | null;
 }
 
@@ -54,10 +56,11 @@ const STATE_TEXT: Record<SeedStatusView['state'], string> = {
 };
 
 export function formatObservedSla(sla: NonNullable<SeedStatusView['observedSla']>): string {
-  return (
+  const line =
     `Observed SLA states: ${sla.breached} breached, ${sla.nearBreach} near breach, ` +
-    `${sla.onTrack} on track, ${sla.paused} paused, ${sla.noSla} no SLA`
-  );
+    `${sla.onTrack} on track, ${sla.paused} paused, ${sla.noSla} no SLA`;
+  // Absent in a ledger written before hidden SLAs were counted (AC-74).
+  return sla.notVisible !== undefined && sla.notVisible > 0 ? `${line}, ${sla.notVisible} SLA not visible` : line;
 }
 
 /** A picker with exactly one choice is pre-selected; with none or several it starts empty. */
@@ -71,12 +74,29 @@ export function defaultSelection(status: SeedStatusView): {
   };
 }
 
+/** Splits an issue key into its project key and number; a value that is not a key sorts by its text. */
+function splitIssueKey(key: string): { project: string; number: number } {
+  const match = /^(.*)-(\d+)$/.exec(key);
+  return match ? { project: match[1]!, number: Number(match[2]) } : { project: key, number: 0 };
+}
+
+/** Orders issue keys by project key, then by number (ITS-10 before ITS-6361). Display only: the ledger is not changed. */
+function sortIssueKeys(keys: readonly string[]): string[] {
+  return [...keys].sort((a, b) => {
+    const left = splitIssueKey(a);
+    const right = splitIssueKey(b);
+    if (left.project !== right.project) return left.project < right.project ? -1 : 1;
+    return left.number - right.number;
+  });
+}
+
 function createdLinesFrom(status: SeedStatusView): string[] {
   const { bug, linked, unlinked, organizations } = status.created;
   const lines: string[] = [];
   if (bug) lines.push(`Bug: ${bug}`);
-  if (linked.length > 0) lines.push(`Linked requests: ${linked.join(', ')}`);
-  if (unlinked.length > 0) lines.push(`Unlinked requests: ${unlinked.join(', ')}`);
+  if (status.bugPriority) lines.push(`Sample bug priority: ${status.bugPriority.name}`);
+  if (linked.length > 0) lines.push(`Linked requests: ${sortIssueKeys(linked).join(', ')}`);
+  if (unlinked.length > 0) lines.push(`Customer requests: ${sortIssueKeys(unlinked).join(', ')}`);
   if (organizations.length > 0) lines.push(`Organizations: ${organizations.join(', ')}`);
   if (status.observedSla) lines.push(formatObservedSla(status.observedSla));
   return lines;
@@ -97,13 +117,27 @@ export const NOTICE_TITLES = {
   refused: 'Not completed',
   error: 'Something went wrong',
   working: 'Still working',
+  /** The page cannot load demo data until something outside the app changes (AC-75, AC-81, AC-82). */
+  blocked: 'Demo data cannot be loaded yet',
+  /** The load finished, but the sample bug kept a priority above Low (AC-70). */
+  priorityWarning: 'Sample bug priority is not Low',
 } as const;
+
+/** The step a user ran from the page. */
+export type StepOperation = 'load' | 'remove';
+
+/** AC-85: the one error when a step failed and the status read that followed failed too. */
+export function stepAndStatusFailedText(operation: StepOperation): string {
+  const verb = operation === 'load' ? 'Loading' : 'Removing';
+  return `${verb} demo data failed and the page could not read its status. Select Try again, then run the step again.`;
+}
 
 export const STILL_WORKING_TEXT = 'Still working. Click the button again to continue.';
 
 /**
  * The notice for a finished step. The appearance follows the step's `outcome` and the resolver's error envelope,
- * never the message text. A refusal is titled neutrally: a load blocked part-way can already have created items.
+ * never the message text. A refusal is a warning titled neutrally: a load blocked part-way can already have created
+ * items. Only a failed step (the error envelope) is an error.
  */
 export function toStepNotice(result: AdminResult<SeedProgress>): StepNotice {
   if (!result.ok) {
@@ -117,13 +151,47 @@ export function toStepNotice(result: AdminResult<SeedProgress>): StepNotice {
     case 'warning':
       return { appearance: 'warning', title: NOTICE_TITLES.warning, text: message };
     case 'refused':
-      // This page has no issue keys; the seeder's fixed invalid-input text would point at the wrong thing.
+      // A refusal asks the administrator to fix the setup first, so it is amber like the blocked-status notice;
+      // only a step that failed is red. This page has no issue keys, so the seeder's invalid-input text is replaced.
       return {
-        appearance: 'error',
+        appearance: 'warning',
         title: NOTICE_TITLES.refused,
         text: phase === 'invalid' ? CHOOSE_PROJECTS_TEXT : message,
       };
   }
+}
+
+export interface AdminNotices {
+  step: StepNotice | null;
+  statusError: string | null;
+  blockedText: string | null;
+  /** The AC-70 warning for a sample bug that is not Low; null when there is none or a step notice carries it. */
+  priorityWarningText: string | null;
+}
+
+export interface AdminNoticeInput {
+  step: StepNotice | null;
+  statusError: string | null;
+  blockedText: string | null;
+  priorityWarningText?: string | null;
+  /** The step that produced `step`, so a failed status read can say what failed. */
+  operation?: StepOperation | null;
+}
+
+/**
+ * Decides which notices the page shows. A failed status read replaces an error step notice, so one action leaves one
+ * error (AC-85); that one error names the step that failed. A blocked text or a priority warning that the step notice
+ * already carries is shown once (AC-70, AC-81, AC-82).
+ */
+export function selectNotices(input: AdminNoticeInput): AdminNotices {
+  const replaced = input.statusError !== null && input.step?.appearance === 'error';
+  const step = replaced ? null : input.step;
+  const statusError =
+    replaced && input.operation ? stepAndStatusFailedText(input.operation) : input.statusError;
+  const carries = (text: string | null | undefined): boolean => text != null && step !== null && step.text.includes(text);
+  const blockedText = step !== null && step.text === input.blockedText ? null : input.blockedText;
+  const priorityWarningText = carries(input.priorityWarningText) ? null : (input.priorityWarningText ?? null);
+  return { step, statusError, blockedText, priorityWarningText };
 }
 
 export function toAdminViewModel(input: AdminViewInput): AdminViewModel {
@@ -144,6 +212,7 @@ export function toAdminViewModel(input: AdminViewInput): AdminViewModel {
       loadEnabled: false,
       removeEnabled: false,
       createdLines: [],
+      priorityWarningText: null,
       foundNotDeletedText: null,
     };
   }
@@ -185,6 +254,8 @@ export function toAdminViewModel(input: AdminViewInput): AdminViewModel {
     loadEnabled: !busy && canLoad && (!needsSelection || hasSelection),
     removeEnabled: !busy && status.state !== 'none',
     createdLines: createdLinesFrom(status),
+    priorityWarningText:
+      status.bugPriority && !status.bugPriority.lowEquivalent ? seedPriorityWarning(status.bugPriority.name) : null,
     foundNotDeletedText:
       status.foundNotDeleted && status.foundNotDeleted.length > 0
         ? `Found, not deleted: ${status.foundNotDeleted.join(', ')}`

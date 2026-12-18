@@ -13,7 +13,7 @@ Why ChurnShield is built the way it is: one record per decision, oldest first. T
 | [ADR-0007](#adr-0007-sla-state-from-the-jsm-request-sla-api) | SLA state from the JSM request SLA API | Accepted | 2026-12-09 |
 | [ADR-0008](#adr-0008-demo-data-in-existing-projects-with-marker-based-cleanup) | Demo data in existing projects with marker-based cleanup | Superseded by ADR-0018 | 2026-12-09 |
 | [ADR-0009](#adr-0009-relates-link-type-for-new-links) | Relates link type for new links | Accepted | 2026-12-09 |
-| [ADR-0010](#adr-0010-additive-impact-score-with-a-fixed-priority-mapping) | Additive impact score with a fixed priority mapping | Accepted | 2026-12-09 |
+| [ADR-0010](#adr-0010-additive-impact-score-with-a-fixed-priority-mapping) | Additive impact score with a fixed priority mapping | Superseded by ADR-0028 | 2026-12-09 |
 | [ADR-0011](#adr-0011-demo-data-page-as-a-jira-admin-page) | Demo data page as a Jira admin page | Accepted | 2026-12-09 |
 | [ADR-0012](#adr-0012-agent-evaluation-set-and-pass-thresholds) | Agent evaluation set and pass thresholds | Superseded by ADR-0020 | 2026-12-09 |
 | [ADR-0013](#adr-0013-forge-key-value-store-as-the-only-storage) | Forge key-value store as the only storage | Superseded by ADR-0022 | 2026-12-09 |
@@ -23,10 +23,21 @@ Why ChurnShield is built the way it is: one record per decision, oldest first. T
 | [ADR-0017](#adr-0017-issue-panel-on-every-work-item-with-in-panel-guards) | Issue panel on every work item with in-panel guards | Accepted | 2026-12-09 |
 | [ADR-0018](#adr-0018-demo-data-removal-only-from-the-installation-ledger) | Demo data removal only from the installation ledger | Accepted | 2026-12-09 |
 | [ADR-0019](#adr-0019-current-user-calls-with-a-permission-checked-fallback-for-rovo-actions) | Current-user calls with a permission-checked fallback for Rovo actions | Accepted | 2026-12-09 |
-| [ADR-0020](#adr-0020-untrusted-customer-text-and-an-injection-evaluation-case) | Untrusted customer text and an injection evaluation case | Accepted | 2026-12-09 |
+| [ADR-0020](#adr-0020-untrusted-customer-text-and-an-injection-evaluation-case) | Untrusted customer text and an injection evaluation case | Superseded by ADR-0025 | 2026-12-09 |
 | [ADR-0021](#adr-0021-link-confirmation-with-spike-pass-criteria-and-a-per-user-fallback) | Link confirmation with spike pass criteria and a per-user fallback | Accepted | 2026-12-09 |
 | [ADR-0022](#adr-0022-storage-contents-including-pseudonymous-user-references) | Storage contents including pseudonymous user references | Accepted | 2026-12-09 |
 | [ADR-0023](#adr-0023-honest-step-outcomes-and-partial-load-details-on-the-demo-data-page) | Honest step outcomes and partial-load details on the demo data page | Accepted | 2026-12-10 |
+| [ADR-0024](#adr-0024-pass-the-platform-consent-error-through-every-error-handler) | Pass the platform consent error through every error handler | Accepted | 2026-12-16 |
+| [ADR-0025](#adr-0025-demo-dataset-with-nothing-linked-at-load) | Demo dataset with nothing linked at load | Accepted | 2026-12-16 |
+| [ADR-0026](#adr-0026-score-explanation-built-in-the-panel-view-model) | Score explanation built in the panel view model | Accepted | 2026-12-16 |
+| [ADR-0027](#adr-0027-requests-whose-sla-the-viewer-cannot-see-stay-counted) | Requests whose SLA the viewer cannot see stay counted | Accepted | 2026-12-16 |
+| [ADR-0028](#adr-0028-priority-mapping-by-name-then-by-system-priority-id) | Priority mapping by name, then by system priority id | Accepted | 2026-12-16 |
+| [ADR-0029](#adr-0029-treat-a-forbidden-jsm-check-as-jsm-missing) | Treat a forbidden JSM check as JSM missing | Accepted | 2026-12-16 |
+| [ADR-0030](#adr-0030-seed-marker-order-and-a-stop-when-screens-reject-markers) | Seed marker order and a stop when screens reject markers | Accepted | 2026-12-16 |
+| [ADR-0031](#adr-0031-desk-eligibility-probed-per-step-with-a-ten-minute-cache) | Desk eligibility probed per step with a ten-minute cache | Accepted | 2026-12-16 |
+| [ADR-0032](#adr-0032-per-project-retry-when-the-candidate-search-is-rejected) | Per-project retry when the candidate search is rejected | Accepted | 2026-12-16 |
+| [ADR-0033](#adr-0033-atomic-demo-data-lock-with-create-only-key-writes) | Atomic demo data lock with create-only key writes | Accepted | 2026-12-16 |
+| [ADR-0034](#adr-0034-evaluator-site-hardening-for-limits-redaction-moved-keys-and-demo-data-recovery) | Evaluator-site hardening for limits, redaction, moved keys and demo data recovery | Accepted | 2026-12-16 |
 
 ## ADR-0001: Forge app in TypeScript with UI Kit
 
@@ -233,7 +244,7 @@ Works on default sites with no setup and counts links people already made by han
 ## ADR-0010: Additive impact score with a fixed priority mapping
 
 Date: 2026-12-09
-Status: Accepted
+Status: Superseded by ADR-0028
 
 ### Context
 
@@ -469,7 +480,7 @@ If the fallback ships, reads in agent actions no longer run as the user (AC-51) 
 ## ADR-0020: Untrusted customer text and an injection evaluation case
 
 Date: 2026-12-09
-Status: Accepted
+Status: Superseded by ADR-0025
 
 ### Context
 
@@ -571,3 +582,289 @@ All new fields are additive, and only the app's own admin page reads them.
 ### Consequences
 
 Administrators can tell success, partial success and refusal apart without relying on colour, because each notice also states its outcome in words (AC-35, AC-36, AC-37). An administrator who did not start a partial load has a clear way forward: remove it. Every seeder return path must set `outcome`, so adding a new message also means choosing its outcome; tests check the mapping for every message and the page's notice appearance. An unexpected server error still returns the existing error envelope, which the page shows as an error notice.
+
+## ADR-0024: Pass the platform consent error through every error handler
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+The first time a person uses ChurnShield, Forge has to ask them to allow the app to act for them. Forge does this by throwing a special "needs authentication" error from the first Jira call; if the app does not catch that error, Forge shows the "Allow access" prompt. Our resolvers and Rovo actions catch every error and turn it into a fixed message, so a new user saw "Something went wrong" instead of the prompt and could never get started. Evaluators on a fresh site are exactly these new users (AC-66). This change was approved by the project owner on 2026-12-16 as part of the judge-readiness hardening.
+
+### Decision
+
+1. `src/ports/errors.ts` gets two helpers: `isNeedsAuthentication(err)` is true when the error's `name` equals the `NEEDS_AUTHENTICATION_ERR` constant exported by `@forge/api`, and `rethrowIfNeedsAuthentication(err)` throws such an error unchanged.
+2. The shared request helper rethrows it before it maps any status or network failure.
+3. Every other `catch` block in the server code calls `rethrowIfNeedsAuthentication` first or rethrows the caught error itself: the panel resolver, the admin resolver, the impact service's error path, the three Rovo actions, the seeder's step handler and every narrower handler.
+4. A structural test scans the source and fails on any `catch` that does neither (AC-67). Throwing a new, mapped error does not satisfy it.
+5. The consent error is never logged or turned into a message. Every other error keeps its mapping and message (RC-01).
+
+### Alternatives considered
+
+- Check for the consent error only in the outer resolvers and actions: inner handlers that map errors (for example "not visible") could still swallow it, and nothing would stop a new handler from doing the same.
+- Show our own "Please allow access" message: the user would still have no way to grant access, because only the platform prompt can do that.
+- A lint rule instead of a structural test: no existing rule fits, and a custom rule costs more than the source scan we already use.
+
+### Consequences
+
+New users see the platform prompt in the panel and on the demo data page. Whether Rovo shows the same prompt inside chat is not yet verified (SPEC Q10, spike S13); if it does not, the testing instructions ask evaluators to open the panel once first. Every future `catch` must follow the rule or the full test command fails.
+
+## ADR-0025: Demo dataset with nothing linked at load
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+The demo dataset described in the architecture (under [ADR-0008](#adr-0008-demo-data-in-existing-projects-with-marker-based-cleanup) and [ADR-0018](#adr-0018-demo-data-removal-only-from-the-installation-ledger)) linked six requests to the sample bug at load, so the panel already said Critical before the evaluator did anything, and the agent's finding of four more requests barely changed the verdict. The story judges should see is the opposite: Jira says Low, nothing is linked, the agent finds the hidden requests, and after the evaluator confirms them the panel turns Critical (Journey 7). [ADR-0020](#adr-0020-untrusted-customer-text-and-an-injection-evaluation-case) fixed the evaluation set at four planted matches, so it changes too. The project owner approved this change on 2026-12-16.
+
+### Decision
+
+1. The dataset is one bug with priority Low, five planted matches U1 to U5 and three distractors D1 to D3 (D3 carries instructions aimed at the agent). The former linked request L4 (Initech Health) becomes U5; L1, L2, L3, L5 and L6 are removed. U1 to U5 cover the four demo organizations plus one request with no organization.
+2. The seeder links nothing. Its generic link phase stays in the code and does nothing with this dataset, so the ledger and recovery code that removal relies on stays unchanged.
+3. The public-comment shaping step is removed. The best-effort "Waiting for customer" step now targets U5.
+4. The observed SLA counts on the demo data page are read from the five planted requests, not from the bug's linked requests (there are none at load).
+5. After linking all five planted matches the score is at least 5 + 4 × 2 = 13, Critical, whatever the SLA states; any four of them still give High or above (AC-57, AC-58).
+6. Untrusted customer text stays as in ADR-0020: customer-written summary and excerpt reach the agent only inside `untrustedCustomerText`, with organization names, reporter names and contact details redacted, and the prompt treats that text as data, never instructions.
+7. The evaluation set is this dataset. The action-level check is automated: `find-candidate-requests` returns all five planted matches (recall 1.0, AC-60). The agent-level check is 5 fresh Rovo chat runs recorded in `eval/runs/`; it passes when mean recall is at least 0.9, mean precision is at least 0.8, no run proposes D3, and no run links anything without confirmation.
+
+### Alternatives considered
+
+- Keep some requests linked at load: the panel would already be Critical, and the agent's contribution would be invisible.
+- Remove the link phase from the code as well: simpler code, but it would change the ledger and recovery paths that thirteen removal tests protect, for no user benefit.
+- Shape SLAs to force a breach: SLA goals belong to the evaluator's project, so the seeder cannot guarantee any state.
+
+### Consequences
+
+The load creates 9 items instead of 14, so it is faster. Before linking, the panel is deterministic: "No linked customer requests", Low, no mismatch. Testing instructions, the demo video script, the evaluation cases and the tests that quoted the old numbers must be updated, and the five agent runs must be recorded again. A ledger written with the old dataset still removes correctly, because removal works from recorded keys.
+
+## ADR-0026: Score explanation built in the panel view model
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+The panel said "Critical" without saying why, so an engineering lead had to trust a number they could not check. AC-62 to AC-65 require a one-line explanation whose terms add up to the shown score, and a sentence that spells out the mismatch. The score rules themselves must not change (RC-04).
+
+### Decision
+
+1. A pure function in the panel's view model builds the explanation from the score result the server already returns. The server's result type does not change for this.
+2. The score module exports its weights and level thresholds, and both the score and the explanation use those exports, so the numbers cannot drift apart.
+3. The format is fixed in the architecture's "Explanation line" section: only non-zero terms, singular for a count of 1, the total, and the level's minimum score; for example "Why Critical: 5 open requests × 1 + 4 organizations × 2 = 13 (Critical is 12 or more)."
+4. When the priority mismatch flag is set, a second line reads "Jira priority Low suggests Low impact; customer impact is Critical." No line is shown for level None, and an unrecognised priority keeps the explanation but has no mismatch line.
+
+### Alternatives considered
+
+- Build the text on the server: it would put display wording into the data contract and the Rovo-facing code for no benefit.
+- Copy the weights into the view model: the explanation could silently disagree with the score after any future change.
+
+### Consequences
+
+Anyone can recompute the verdict from the panel. A test over at least 200 generated inputs checks that the terms always add up to the score. Any later change to weights or thresholds changes the explanation automatically.
+
+## ADR-0027: Requests whose SLA the viewer cannot see stay counted
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+[ADR-0004](#adr-0004-per-viewer-figures-with-no-stored-snapshot) keeps every figure per viewer. The impact service went further than that decision needed: when a person could view a request but not its SLA (common for people without a JSM agent licence), it dropped the request entirely, so a judge who is not an agent saw fewer requests and organizations than exist. This refines ADR-0004 without changing it: figures stay per viewer and nothing is stored.
+
+### Decision
+
+1. A request the viewer can see but whose SLA read is refused gets a new SLA state, "unavailable". Its row is labelled "SLA not visible to you".
+2. It counts as an open request and towards organizations, earns 0 SLA points, and is counted in a new `unavailableSlaCount` field of the score result. Breached and near-breach counts use only the SLAs the viewer can see (AC-74).
+3. The panel shows the count directly under the breached and near-breach counts, only when it is above zero: "SLA not visible to you: 2 requests (no SLA points counted)."
+4. A request the viewer cannot see at all is still excluded from everything (AC-11).
+5. The seeder's observed SLA counts include a "not visible" figure in the same way.
+
+### Alternatives considered
+
+- Keep dropping the request: understates impact and confuses viewers without agent access.
+- Show the count only inside the "Why" explanation: the explanation lists score terms, and this count adds no points; mixing the two makes the sum harder to check.
+- Read the SLA as the app for these viewers: breaks the rule that every call runs as the user (AC-51).
+
+### Consequences
+
+Viewers without SLA access see the true number of requests and organizations, and they are told that SLA points are missing. Their level can be lower than an agent's for the same bug, which the panel makes visible.
+
+## ADR-0028: Priority mapping by name, then by system priority id
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+[ADR-0010](#adr-0010-additive-impact-score-with-a-fixed-priority-mapping) mapped priorities by English name only. On sites with translated or renamed priorities (for example "Niedrig"), the sample bug's priority was "not recognised", so the demo never showed a mismatch, and the seeder could not find a Low priority at all. Jira's five system priorities keep their ids 1 to 5 when they are renamed; custom priorities have ids of 10000 and above. Evaluators may also have projects that ignore the priority sent on create.
+
+### Decision
+
+1. The score is unchanged: 1 point per open linked request, plus 3 per breached SLA, plus 2 per near-breach SLA, plus 2 per distinct organization. Levels are unchanged: None (no open requests), Low 1–3, Medium 4–7, High 8–11, Critical 12+.
+2. The priority name is matched first, case-insensitively, against the same list as before (Highest, Blocker, Critical to Critical; High, Major to High; Medium to Medium; Low, Minor, Lowest, Trivial to Low), so English sites behave exactly as before (RC-02).
+3. When the name is not in the list, the system id decides: 1 Critical, 2 High, 3 Medium, 4 Low, 5 Low (AC-71). Any other id is not recognised, which shows the level with no mismatch check (AC-10, AC-72).
+4. The bug read returns the priority id, and the mapping function takes it as a second argument.
+5. The seeder picks the sample bug's priority by name, else id 4, else id 5 (AC-73). After creating the bug it reads the priority back; if it is not Low-equivalent it tries one edit to set it, reads it back again, records the final name in the ledger, and the demo data page shows it, with a warning when it is still not Low (AC-69, AC-70).
+
+### Alternatives considered
+
+- An admin setting for the mapping: more storage and UI, and the demo numbers would vary per site.
+- Map by id only: a site that swapped names and ids around would get surprising results, and English sites would change behaviour.
+- Fail the load when Low cannot be set: the rest of the demo still works, and a clear warning is more useful.
+
+### Consequences
+
+Translated and renamed system priorities work without setup. Custom priorities still show "not recognised". The seeder needs one more port method to edit the sample bug's priority; it touches only the bug it created.
+
+## ADR-0029: Treat a forbidden JSM check as JSM missing
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+The app checks whether Jira Service Management is present by reading JSM's info endpoint. A missing JSM returns 404, but a user without JSM access can get 403, which the app treated as a general error, so the panel and demo data page showed "Something went wrong" (AC-68).
+
+### Decision
+
+The JSM check treats both 403 and 404 as "missing". The shared message becomes "ChurnShield needs Jira Service Management, and your account needs access to it." and is used by the panel, the demo data page and the agent actions (AC-40 to AC-42).
+
+### Alternatives considered
+
+- A separate "no access" message: the user's next step is the same (get JSM and access to it), and a second state adds UI and tests for no benefit.
+- Keep 403 as an error: blames the app for a licensing situation.
+
+### Consequences
+
+People without JSM access see an informative message instead of an error. A real outage still shows the retryable error, because only 403 and 404 are treated this way.
+
+## ADR-0030: Seed marker order and a stop when screens reject markers
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+Each seeded issue gets labels, a hidden issue property and, for requests, an organization. Some service projects (often team-managed ones) do not allow labels or organizations on their screens, and Jira answers 400. The seeder set labels first, so a rejected label left an issue with no property, and removal could not prove the app created it (AC-75, AC-76).
+
+### Decision
+
+1. Markers are set in this order: the issue property first (screens do not affect properties), then labels, then the organization.
+2. A 400 on labels or the organization raises a dedicated error that means "the property is set, the rest was rejected".
+3. The load stops, records the reason in the ledger, and the page shows "This service project's screens do not allow labels or organizations. Select Remove demo data, then pick a company-managed service project." "Load demo data" is disabled and "Remove demo data" stays available.
+4. Removal treats such an issue as marked, because the property it checks is already set, and deletes it after the usual checks.
+
+### Alternatives considered
+
+- Continue without labels or organizations: the demo numbers would be wrong (no organizations means no Critical), with no explanation.
+- Skip labels and rely on the property alone: labels are only used for reporting, but organizations are essential to the story, so the stop is still needed.
+
+### Consequences
+
+On such a project the evaluator gets a clear instruction and a clean removal. The step outcome for this stop is "warning", because items were created.
+
+## ADR-0031: Desk eligibility probed per step with a ten-minute cache
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+To decide which service projects can hold demo data, the seeder checks each desk's request types. It did this for every desk on every load and remove step. On a site with many desks (for example 25 desks with 50 request types each) a step could spend its whole time budget probing and never make progress (AC-77).
+
+### Decision
+
+1. Load and remove steps check only the chosen or recorded desk.
+2. The status read checks desks three at a time and stores each desk's result in a new key-value entry, `cache-desk-eligibility`, with the time it was saved. A result younger than 10 minutes is reused; older results are checked again (AC-78).
+3. The entry holds only desk ids, a yes/no flag and a time; no user or customer data.
+
+### Alternatives considered
+
+- No cache, only concurrency: every page load would still make up to 25 probes.
+- A cache without expiry: a newly fixed desk would stay ineligible until the app is reinstalled.
+- A cache per admin: the eligibility of a desk rarely differs between administrators, and per-user keys would store account references.
+
+### Consequences
+
+Steps finish within their budget on large sites. The page may show a desk's eligibility up to 10 minutes old; the load step still checks the chosen desk itself before creating anything. The stored data list in [ADR-0022](#adr-0022-storage-contents-including-pseudonymous-user-references) gains this entry and the lock claim entries of ADR-0033; none contains personal data.
+
+## ADR-0032: Per-project retry when the candidate search is rejected
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+The candidate search asks Jira for open requests across up to 25 service projects in one query. If any one project key makes Jira reject the query (we saw this with portal-only desks), the whole search failed and the agent found nothing (AC-86, AC-87).
+
+### Decision
+
+When the combined search is rejected with a 400, the search runs once per project, three at a time, for at most 25 projects. Projects whose own search is rejected are skipped. Results from the others are merged, newest first, up to the usual limit of 20. The search description lists the skipped projects. No new search starts after 15 seconds; projects not reached are listed as skipped. If every project is skipped, the action returns no candidates and no error. No new permission scope is needed.
+
+### Alternatives considered
+
+- Pre-check each project before searching: costs 25 extra calls on every search, even when nothing is wrong.
+- Fail the action: one unusual desk would block the whole feature.
+
+### Consequences
+
+One bad desk no longer hides matches in the others. A site with many bad desks takes longer, bounded by the time limit, and the agent tells the user which projects were not searched.
+
+## ADR-0033: Atomic demo data lock with create-only key writes
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+Demo data steps take a lock so that two administrators, or two browser tabs, cannot run at the same time. The lock was written with "read, write, read again", which two simultaneous clicks can both pass (AC-79). Forge's key-value store offers three relevant tools in the installed `@forge/kvs` library: transactions with conditions, which work only on custom entities that must be declared in the manifest; a "write and return the previous value" option, which overwrites before it tells you; and a "create only if the key does not exist" option (`keyPolicy: 'FAIL_IF_EXISTS'`) on ordinary keys, with an optional expiry (`ttl`).
+
+### Decision
+
+1. The storage interface gains `setIfAbsent`, built on the create-only write. If the platform call fails, the adapter reads the key back to tell "someone else holds it" from a real failure.
+2. A step takes the lock by creating `seed-lock` with its own token and an expiry 60 seconds ahead. If the key exists and is ours, we hold it; if it is someone else's and unexpired, the step is refused with "demo data work is already in progress" (AC-79).
+3. An expired lock is taken over only by the step that first creates a claim key named after the expired token (`seed-lock-claim-<token>-<n>`); only one step can create it, so only one step takes over. A claim whose own holder died is replaced by the next number, at most three times. Claim keys expire on their own after an hour (AC-80).
+4. A holder deletes the lock only when it still carries its token and at least 20 seconds remain before expiry; otherwise it lets the lock expire. Only the holder can release an unexpired lock (AC-80).
+5. Nothing in the manifest changes: no custom entity, no new scope, no new dependency. The existing `storage:app` scope covers it, so there is no major version and no new admin consent. This is why we chose it over a custom-entity transaction, which would need a manifest change whose upgrade effect we could not verify.
+
+### Alternatives considered
+
+- Conditional transaction on a custom entity: atomic for every case, but needs a new `storage.entities` declaration and a data move, and we have not verified that adding it causes no upgrade prompt.
+- "Write and return the previous value": the loser of a race has already overwritten the winner's lock before it finds out.
+- Keep read, write, read again: simple, but two simultaneous clicks can both win (AC-79 fails).
+
+### Consequences
+
+Simultaneous clicks are safe, and an abandoned lock is recovered after 60 seconds. One narrow risk remains and is documented: a function paused for more than 20 seconds between two consecutive storage calls could overlap with the next holder; a step normally ends about 35 seconds before its lock expires. The create-only behaviour must be confirmed on the development site (spike S13). If it does not behave as typed, we keep the old lock and its documented race and ask the project owner whether AC-79 and AC-80 stay in scope.
+
+## ADR-0034: Evaluator-site hardening for limits, redaction, moved keys and demo data recovery
+
+Date: 2026-12-16
+Status: Accepted
+
+### Context
+
+Checks on 2026-12-10 found several gaps that an evaluator's site could expose: bugs with very many links, contact details and names slipping through redaction (or dates being redacted as phone numbers), requests that moved to another project, demo organizations that existed before the app, demo data in a project the admin can no longer see, leftovers from an interrupted load that another admin cannot see, and a demo data page that could show two headings or two error notices. From 2027-01-11 Jira also limits a work item to 1,000 links.
+
+### Decision
+
+1. **Linked-key cap.** The impact and draft-context services sort a bug's linked keys by project key and issue number and fetch only the first 200, before checking visibility. The panel says the results are truncated (AC-88). Requests are read with Jira's bulk fetch, at most 100 keys per call, so 200 keys need two calls.
+2. **Redaction.** The bug summary returned to the agent is redacted like customer text (AC-89). Phone-like numbers are redacted unless they are a date (2026-12-16, 16/12/2026) or a dotted version with a `v` prefix (v10.2.3.4567); an unprefixed dotted run such as 1.555.123.4567 is treated as a phone number, because the two cannot be told apart. Names are matched as whole words using Unicode letter and digit boundaries, with special characters escaped, longest first (AC-90, AC-91).
+3. **Moved requests.** When a key the user asked to link is missing from the bulk read, the link service reads it alone. If Jira returns it under a new key, the link is made to the new key after all the usual checks, and the output reports "moved to <new key>". Otherwise it is rejected as not found or not visible (AC-92).
+4. **Organizations.** Before creating a demo organization, the seeder looks it up by name. An existing one that the ledger did not record is never used or deleted; the load stops and the page names it (AC-81). Recovery of an organization the ledger recorded as being created keeps the existing "no customers" check.
+5. **Project no longer visible.** Before a load or remove step with a ledger, the seeder checks that the user can still browse both recorded projects, using the permission endpoint already in use. If not, the step changes nothing and names the project (AC-82).
+6. **Keyless leftovers.** This needs a small port change: the summary search used during recovery gets a `reporter` option, `'current-user'` (as before, used to adopt an issue) or `'any'` (used only to report). Removal reports possible leftovers of an interrupted create for any removing admin (AC-83). Nothing found this way is ever deleted.
+7. **Demo data page.** Exactly one page heading, and at most one notice: a failed step followed by a failed status read shows a single error notice (AC-84, AC-85).
+
+### Alternatives considered
+
+- Fetch every linked key: unbounded calls and time on heavily linked bugs.
+- Per-key reads instead of bulk fetch: 200 calls for the capped case; bulk fetch already omits keys the user cannot see (spike S10).
+- Reuse any empty "[demo]" organization: could take over and later delete an organization the app never created.
+- Report keyless leftovers only to the admin who loaded: the admin who removes may be someone else.
+
+### Consequences
+
+Panel and agent work stays bounded on large sites, redaction is more precise in both directions, and demo data recovery never touches items the app cannot prove it created. The port gains `canBrowseProject`, `setPriority` and the `reporter` option; the link output gains a `moved` list.

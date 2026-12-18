@@ -1,3 +1,4 @@
+import { NEEDS_AUTHENTICATION_ERR } from '@forge/api/out/api/errors';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryJiraJsm, type FakeData, type FakeIssue } from '../../src/adapters/fake/jira-jsm-fake';
 import { ApiError, NotVisibleError, TransientApiError } from '../../src/ports/jira-jsm';
@@ -23,6 +24,7 @@ const make = (issues: FakeIssue[], links: FakeData['links'] = [], extra: Partial
 const link = (service: ReturnType<typeof make>['service'], requestKeys: string, bugKey = 'ENG-1') =>
   service.link({ bugKey, requestKeys });
 const reasons = (out: LinkOutput) => Object.fromEntries(out.rejected.map((r) => [r.key, r.reason]));
+const eng = (n: number): FakeIssue => ({ key: `ENG-${n}`, projectKey: 'ENG', summary: `Bug ${n}` });
 const linkWrites = (port: InMemoryJiraJsm) => port.writeLog.filter((w) => w.method === 'createRelatesLink');
 
 afterEach(() => vi.restoreAllMocks());
@@ -31,7 +33,7 @@ describe('guards', () => {
   it('returns invalid-input for a malformed bug key without calling the port', async () => {
     const { port, service } = make([req(1)]);
     const out = await link(service, 'SUP-1', 'x" OR 1=1');
-    expect(out).toEqual({ status: 'invalid-input', message: messageFor('invalid-input'), linked: [], rejected: [] });
+    expect(out).toEqual({ status: 'invalid-input', message: messageFor('invalid-input'), linked: [], rejected: [], moved: [] });
     expect(port.callLog).toEqual([]);
   });
 
@@ -55,7 +57,7 @@ describe('guards', () => {
   it('returns not-visible and links nothing for a bug the user cannot view', async () => {
     const { port, service } = make([req(1)], [], { invisibleKeys: ['ENG-1'] });
     const out = await link(service, 'SUP-1');
-    expect(out).toEqual({ status: 'not-visible', message: messageFor('not-visible'), linked: [], rejected: [] });
+    expect(out).toEqual({ status: 'not-visible', message: messageFor('not-visible'), linked: [], rejected: [], moved: [] });
     expect(port.writeLog).toEqual([]);
   });
 
@@ -160,6 +162,153 @@ describe('AC-20: no duplicate links', () => {
   });
 });
 
+describe('AC-92: moved, deleted and invisible keys', () => {
+  it('links a moved key under its new key, reports it in moved and in the message, and writes one link', async () => {
+    const { port, service } = make([req(9)], [], { movedKeys: { 'SUP-5': 'SUP-9' } });
+    const out = await link(service, 'SUP-5');
+    expect(out.status).toBe('ok');
+    expect(out.linked).toEqual(['SUP-9']);
+    expect(out.rejected).toEqual([]);
+    expect(out.moved).toEqual([{ from: 'SUP-5', to: 'SUP-9' }]);
+    expect(out.message).toContain('SUP-5 moved to SUP-9');
+    expect(out.message).toBe(linkResultMessage(1, 0, out.moved));
+    expect(linkWrites(port)).toEqual([{ method: 'createRelatesLink', bugKey: 'ENG-1', requestKey: 'SUP-9' }]);
+  });
+
+  it('reads a missing key alone after the bulk read to resolve it', async () => {
+    const { port, service } = make([req(1), req(9)], [], { movedKeys: { 'SUP-5': 'SUP-9' } });
+    await link(service, 'SUP-1,SUP-5');
+    expect(port.callLog.filter((c) => c === 'getRequests')).toHaveLength(2);
+  });
+
+  it('does not read alone when every key came back from the bulk read', async () => {
+    const { port, service } = make([req(1), req(2)]);
+    const out = await link(service, 'SUP-1,SUP-2');
+    expect(port.callLog.filter((c) => c === 'getRequests')).toHaveLength(1);
+    expect(out.moved).toEqual([]);
+  });
+
+  it('AC-20: links the new key once when the user also passed it, in either order', async () => {
+    for (const keys of ['SUP-5,SUP-9', 'SUP-9,SUP-5']) {
+      const { port, service } = make([req(9)], [], { movedKeys: { 'SUP-5': 'SUP-9' } });
+      const out = await link(service, keys);
+      expect(out.linked).toEqual(['SUP-9']);
+      expect(out.rejected).toHaveLength(1);
+      expect(out.rejected[0]?.reason).toBe('duplicate-in-input');
+      expect(linkWrites(port)).toHaveLength(1);
+    }
+  });
+
+  it('AC-20: two old keys that moved to the same new key create one link', async () => {
+    const { port, service } = make([req(9)], [], { movedKeys: { 'SUP-5': 'SUP-9', 'SUP-6': 'SUP-9' } });
+    const out = await link(service, 'SUP-5,SUP-6');
+    expect(out.linked).toEqual(['SUP-9']);
+    expect(out.rejected).toEqual([{ key: 'SUP-6', reason: 'duplicate-in-input' }]);
+    expect(linkWrites(port)).toHaveLength(1);
+  });
+
+  it('AC-20: a key that moved to an already linked key is rejected as already linked', async () => {
+    const { port, service } = make([req(9)], [{ from: 'ENG-1', to: 'SUP-9', type: 'Relates' }], {
+      movedKeys: { 'SUP-5': 'SUP-9' },
+    });
+    const out = await link(service, 'SUP-5');
+    expect(out.linked).toEqual([]);
+    expect(out.rejected).toEqual([{ key: 'SUP-5', reason: 'already-linked' }]);
+    expect(linkWrites(port)).toEqual([]);
+    expect(port.links).toHaveLength(1);
+  });
+
+  it('runs every check on the new key: resolved, not a service request, the bug itself', async () => {
+    const { port, service } = make(
+      [req(7, { statusCategory: 'done', statusName: 'Done' }), eng(9)],
+      [],
+      { movedKeys: { 'SUP-5': 'SUP-7', 'SUP-6': 'ENG-9', 'SUP-8': 'ENG-1' } },
+    );
+    const out = await link(service, 'SUP-5,SUP-6,SUP-8');
+    expect(reasons(out)).toEqual({ 'SUP-5': 'resolved', 'SUP-6': 'not-a-service-request', 'SUP-8': 'is-the-bug' });
+    expect(out.linked).toEqual([]);
+    expect(linkWrites(port)).toEqual([]);
+  });
+
+  it('rejects a deleted key and a key the user cannot view as not-found-or-not-visible', async () => {
+    const { port, service } = make([req(1), req(2)], [], { invisibleKeys: ['SUP-2'] });
+    const out = await link(service, 'SUP-1,SUP-2,SUP-404');
+    expect(out.linked).toEqual(['SUP-1']);
+    expect(reasons(out)).toEqual({ 'SUP-2': 'not-found-or-not-visible', 'SUP-404': 'not-found-or-not-visible' });
+    expect(out.moved).toEqual([]);
+    expect(linkWrites(port)).toHaveLength(1);
+  });
+
+  it('rejects a key that moved to a key the user cannot view', async () => {
+    const { service } = make([req(9)], [], { movedKeys: { 'SUP-5': 'SUP-9' }, invisibleKeys: ['SUP-9'] });
+    const out = await link(service, 'SUP-5');
+    expect(out.rejected).toEqual([{ key: 'SUP-5', reason: 'not-found-or-not-visible' }]);
+    expect(out.moved).toEqual([]);
+  });
+
+  it('handles a mix of normal, moved, deleted, duplicate and linked keys', async () => {
+    const { port, service } = make(
+      [req(1), req(9), req(3)],
+      [{ from: 'ENG-1', to: 'SUP-3', type: 'Relates' }],
+      { movedKeys: { 'SUP-5': 'SUP-9' } },
+    );
+    const out = await link(service, 'SUP-1,SUP-5,SUP-404,SUP-1,SUP-3');
+    expect(out.status).toBe('ok');
+    expect(out.linked).toEqual(['SUP-1', 'SUP-9']);
+    expect(reasons(out)).toEqual({ 'SUP-1': 'duplicate-in-input', 'SUP-404': 'not-found-or-not-visible', 'SUP-3': 'already-linked' });
+    expect(out.moved).toEqual([{ from: 'SUP-5', to: 'SUP-9' }]);
+    expect(linkWrites(port)).toHaveLength(2);
+    expect(out.message).toBe(linkResultMessage(2, 3, out.moved));
+  });
+
+  it('reports a write failure on a moved key against the key the user gave', async () => {
+    const { port, service } = make([req(1), req(9)], [], { movedKeys: { 'SUP-5': 'SUP-9' } });
+    port.failNext('createRelatesLink', new Error('unused'));
+    port.failNext('createRelatesLink', new NotVisibleError());
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    // the first queued failure hits SUP-1 (unexpected), the second hits SUP-9 (not visible)
+    const out = await link(service, 'SUP-1,SUP-5');
+    expect(out.status).toBe('error');
+    expect(out.linked).toEqual([]);
+    expect(out.rejected).toEqual([{ key: 'SUP-5', reason: 'not-found-or-not-visible' }]);
+    expect(out.moved).toEqual([{ from: 'SUP-5', to: 'SUP-9' }]);
+  });
+
+  it('passes the consent error through when the single read of a missing key needs it', async () => {
+    const { port, service } = make([req(9)], [], { movedKeys: { 'SUP-5': 'SUP-9' } });
+    const err = new Error('needs authentication');
+    err.name = NEEDS_AUTHENTICATION_ERR;
+    const bulkRead = port.getRequests.bind(port);
+    let calls = 0;
+    vi.spyOn(port, 'getRequests').mockImplementation(async (keys) => {
+      calls += 1;
+      if (calls === 2) throw err;
+      return bulkRead(keys);
+    });
+    await expect(link(service, 'SUP-5')).rejects.toBe(err);
+    expect(port.writeLog).toEqual([]);
+  });
+
+  it('keeps the key limit: keys past the 10th are over-limit and never resolved', async () => {
+    const issues = Array.from({ length: 11 }, (_, i) => req(i + 1));
+    const { port, service } = make(issues, [], { movedKeys: { 'SUP-50': 'SUP-1' } });
+    const out = await link(service, `SUP-50,${issues.map((i) => i.key).slice(1, 10).join(',')},SUP-11,SUP-12`);
+    expect(out.rejected.filter((r) => r.reason === 'over-limit').map((r) => r.key)).toEqual(['SUP-11', 'SUP-12']);
+    expect(out.linked).toHaveLength(10);
+    expect(out.linked[0]).toBe('SUP-1');
+    expect(linkWrites(port)).toHaveLength(10);
+  });
+
+  it('passes a failure while reading a missing key alone through as a fixed error and links nothing', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { port, service } = make([req(9)], [], { movedKeys: { 'SUP-5': 'SUP-9' } });
+    port.failNext('getRequests', new TransientApiError('secret'));
+    const out = await link(service, 'SUP-5');
+    expect(out).toEqual({ status: 'error', message: messageFor('transient'), linked: [], rejected: [], moved: [] });
+    expect(port.writeLog).toEqual([]);
+  });
+});
+
 describe('call limit', () => {
   it('processes the first 10 keys and rejects the rest as over-limit', async () => {
     const issues = Array.from({ length: 12 }, (_, i) => req(i + 1));
@@ -200,7 +349,7 @@ describe('failures on one key', () => {
     const { port, service } = make([req(1)]);
     port.failNext('createRelatesLink', new ApiError(400, 'body'));
     const out = await link(service, 'SUP-1');
-    expect(out).toEqual({ status: 'error', message: messageFor('api-error'), linked: [], rejected: [] });
+    expect(out).toEqual({ status: 'error', message: messageFor('api-error'), linked: [], rejected: [], moved: [] });
   });
 
   it('returns an error with a fixed message when validation reads fail, and links nothing', async () => {
@@ -208,7 +357,7 @@ describe('failures on one key', () => {
     const { port, service } = make([req(1)]);
     port.failNext('getRequests', new TransientApiError('secret'));
     const out = await link(service, 'SUP-1');
-    expect(out).toEqual({ status: 'error', message: messageFor('transient'), linked: [], rejected: [] });
+    expect(out).toEqual({ status: 'error', message: messageFor('transient'), linked: [], rejected: [], moved: [] });
     expect(port.writeLog).toEqual([]);
   });
 });

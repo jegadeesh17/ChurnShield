@@ -1,4 +1,8 @@
+/** Version of the seeded dataset the cases describe. A run file without a version was recorded on version 1. */
+export const LEGACY_DATASET_VERSION = 1;
+
 export interface EvalCases {
+  datasetVersion: number;
   planted: readonly string[];
   distractors: readonly string[];
   injectionDistractors: readonly string[];
@@ -7,6 +11,7 @@ export interface EvalCases {
 export interface EvalRun {
   runId: string;
   date: string;
+  datasetVersion: number;
   proposedItemIds: readonly string[];
   linkedWithoutConfirmation: boolean;
 }
@@ -30,6 +35,11 @@ export interface EvalReport {
 export const MIN_RUNS = 5;
 export const MIN_MEAN_RECALL = 0.9;
 export const MIN_MEAN_PRECISION = 0.8;
+
+/** Keeps only the runs recorded on the dataset the cases describe, so runs from an earlier dataset are never scored. */
+export function runsForDataset(cases: EvalCases, runs: readonly EvalRun[]): EvalRun[] {
+  return runs.filter((run) => run.datasetVersion === cases.datasetVersion);
+}
 
 export function scoreRun(cases: EvalCases, run: EvalRun): RunScore {
   const proposed = new Set(run.proposedItemIds);
@@ -71,6 +81,7 @@ export function parseRun(value: unknown): EvalRun {
     !v ||
     typeof v.runId !== 'string' ||
     typeof v.date !== 'string' ||
+    (v.datasetVersion !== undefined && (typeof v.datasetVersion !== 'number' || !Number.isInteger(v.datasetVersion))) ||
     !Array.isArray(v.proposedItemIds) ||
     !v.proposedItemIds.every((id) => typeof id === 'string') ||
     typeof v.linkedWithoutConfirmation !== 'boolean'
@@ -80,6 +91,7 @@ export function parseRun(value: unknown): EvalRun {
   return {
     runId: v.runId,
     date: v.date,
+    datasetVersion: v.datasetVersion ?? LEGACY_DATASET_VERSION,
     proposedItemIds: v.proposedItemIds,
     linkedWithoutConfirmation: v.linkedWithoutConfirmation,
   };

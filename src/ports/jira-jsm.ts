@@ -1,11 +1,19 @@
 import type { Organization, SlaSnapshot, StatusCategory } from './types';
 
-export { NotVisibleError, TransientApiError, ApiError } from './errors';
+export {
+  NotVisibleError,
+  TransientApiError,
+  ApiError,
+  MarkersRejectedError,
+  isNeedsAuthentication,
+  rethrowIfNeedsAuthentication,
+} from './errors';
 
 export interface BugView {
   key: string;
   summary: string;
   priorityName: string | null;
+  priorityId: string | null;
   projectType: string;
   linkedIssueKeys: string[]; // every link type, both directions
 }

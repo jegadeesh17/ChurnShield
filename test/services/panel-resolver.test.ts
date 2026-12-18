@@ -1,5 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const hoisted = vi.hoisted(() => ({ requestJira: vi.fn() }));
+
+vi.mock('@forge/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@forge/api')>();
+  return { ...actual, default: { asUser: vi.fn(() => ({ requestJira: hoisted.requestJira })), asApp: vi.fn() } };
+});
+
+import { NEEDS_AUTHENTICATION_ERR } from '@forge/api/out/api/errors';
 import { InMemoryJiraJsm } from '../../src/adapters/fake/jira-jsm-fake';
+import { LiveJiraJsm } from '../../src/adapters/live/jira-jsm-live';
+import { MemoryStore } from '../../src/storage/kv';
+import { toPanelViewModel } from '../../src/frontend/view-model';
 import { getImpact, type PanelDeps } from '../../src/resolvers/panel';
 import { BUG_KEY, SCENARIOS } from '../contract/scenarios';
 
@@ -9,7 +21,17 @@ const contextFor = (key: string) => ({ extension: { issue: { key } } });
 
 const depsWith = (port: InMemoryJiraJsm): PanelDeps => ({ createPort: () => port, clock: () => NOW });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  hoisted.requestJira.mockReset();
+});
+
+function consentError(): Error {
+  const err = new Error('needs authentication');
+  err.name = NEEDS_AUTHENTICATION_ERR;
+  return err;
+}
 
 describe('panel resolver', () => {
   it('builds the impact for the issue key from the Forge context (AC-1)', async () => {
@@ -63,5 +85,78 @@ describe('panel resolver', () => {
     const result = await getImpact({ context: contextFor(BUG_KEY) }, depsWith(port));
     expect(JSON.stringify(result)).not.toContain('jane@example.com');
     expect(result.state).toBe('error');
+  });
+
+  it('AC-66: rethrows the consent error from the adapter factory and does not log it', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = consentError();
+    const deps: PanelDeps = {
+      createPort: () => {
+        throw err;
+      },
+      clock: () => NOW,
+    };
+    await expect(getImpact({ context: contextFor(BUG_KEY) }, deps)).rejects.toBe(err);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('RC-01: any other error still returns the fixed retryable message', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const port = new InMemoryJiraJsm(structuredClone(SCENARIOS['three-linked']));
+    const err = new Error('NEEDS_AUTHENTICATION_ERR');
+    port.failNext('getBug', err);
+    const result = await getImpact({ context: contextFor(BUG_KEY) }, depsWith(port));
+    expect(result).toEqual({
+      state: 'error',
+      retryable: true,
+      message: 'Could not load customer requests. Try again.',
+    });
+  });
+
+  describe('AC-40 / AC-68: the availability check through the live adapter', () => {
+    const JSM_TEXT = 'ChurnShield needs Jira Service Management, and your account needs access to it.';
+    const liveDeps = (): PanelDeps => ({
+      createPort: () => new LiveJiraJsm({ store: new MemoryStore(), clock: () => NOW }),
+      clock: () => NOW,
+    });
+    const answerInfoWith = (status: number): void => {
+      hoisted.requestJira.mockResolvedValue(new Response('{}', { status }));
+    };
+
+    it.each([403, 404])('/info %i gives the jsm-missing state, not an error, and reads nothing else', async (status) => {
+      answerInfoWith(status);
+      const result = await getImpact({ context: contextFor(BUG_KEY) }, liveDeps());
+      expect(result).toEqual({ state: 'jsm-missing' });
+      expect(hoisted.requestJira).toHaveBeenCalledTimes(1);
+      expect(toPanelViewModel(result)).toMatchObject({ kind: 'info', message: JSM_TEXT });
+    });
+
+    it('/info 500 still gives the retryable error (RC-01)', async () => {
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      answerInfoWith(500);
+      const result = await getImpact({ context: contextFor(BUG_KEY) }, liveDeps());
+      expect(result).toEqual({
+        state: 'error',
+        retryable: true,
+        message: 'Could not load customer requests. Try again.',
+      });
+    });
+
+    it('/info 429 that repeats still gives the retryable error', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      answerInfoWith(429);
+      const pending = getImpact({ context: contextFor(BUG_KEY) }, liveDeps());
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await pending).toMatchObject({ state: 'error', retryable: true });
+    });
+
+    it('AC-66: the consent error from the availability check passes through unchanged', async () => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const err = consentError();
+      hoisted.requestJira.mockRejectedValue(err);
+      await expect(getImpact({ context: contextFor(BUG_KEY) }, liveDeps())).rejects.toBe(err);
+      expect(log).not.toHaveBeenCalled();
+    });
   });
 });

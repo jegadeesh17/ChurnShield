@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import Resolver from '@forge/resolver';
 import { LiveDemoData } from '../adapters/live/demo-data-live';
 import type { DemoDataPort } from '../ports/demo-data';
-import { ApiError, NotVisibleError, TransientApiError, type JiraJsmPort } from '../ports/jira-jsm';
+import {
+  ApiError,
+  NotVisibleError,
+  TransientApiError,
+  rethrowIfNeedsAuthentication,
+  type JiraJsmPort,
+} from '../ports/jira-jsm';
 import { createSeeder, type Seeder, type SeedProgress, type SeedStatusView } from '../services/seeder/seeder';
 import { logEvent, type ErrorCode } from '../shared/log';
 import { adminMessageFor, type AdminOperation } from '../shared/messages';
@@ -73,6 +79,7 @@ async function run<T>(
     });
     return { ok: true, data: await use(seeder) };
   } catch (err) {
+    rethrowIfNeedsAuthentication(err);
     const { code, status } = codeFor(err);
     logEvent('admin.error', status === undefined ? { code } : { code, status });
     return fail(operation, code);

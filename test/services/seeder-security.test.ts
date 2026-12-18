@@ -55,8 +55,8 @@ describe('seeder removal deletion proof (AC-36)', () => {
     await loadAll(seeder);
     const ledger = await ledgerOf(store);
     fake.addIssue({ key: 'PLAT-900', projectKey: 'PLAT', summary: 'Someone else bug', reporterAccountId: 'acct-1' });
-    fake.labels.set('PLAT-900', new Set(['churnshield-demo', 'churnshield-demo-L1']));
-    fake.seedProperties.set('PLAT-900', { seedId: ledger.seedId, itemId: 'L1' });
+    fake.labels.set('PLAT-900', new Set(['churnshield-demo', 'churnshield-demo-U1']));
+    fake.seedProperties.set('PLAT-900', { seedId: ledger.seedId, itemId: 'U1' });
     const progress = await removeAll(seeder);
     expect(fake.issues.has('PLAT-900')).toBe(true);
     expect(deletedKeys(fake)).not.toContain('PLAT-900');
@@ -67,7 +67,7 @@ describe('seeder removal deletion proof (AC-36)', () => {
   it('does not delete an issue whose property is correct but whose reporter is someone else', async () => {
     const { fake, store, seeder } = setup();
     await loadAll(seeder);
-    const key = (await ledgerOf(store)).items.L1.key as string;
+    const key = (await ledgerOf(store)).items.U1.key as string;
     const issue = fake.issues.get(key);
     if (issue) issue.reporterAccountId = 'someone-else';
     const progress = await removeAll(seeder);
@@ -80,7 +80,7 @@ describe('seeder removal deletion proof (AC-36)', () => {
   it('does not delete an issue with no reporter', async () => {
     const { fake, store, seeder } = setup();
     await loadAll(seeder);
-    const key = (await ledgerOf(store)).items.L3.key as string;
+    const key = (await ledgerOf(store)).items.U3.key as string;
     const issue = fake.issues.get(key);
     if (issue) issue.reporterAccountId = null;
     const progress = await removeAll(seeder);
@@ -90,7 +90,7 @@ describe('seeder removal deletion proof (AC-36)', () => {
   it('does not delete an issue created before the item started', async () => {
     const { fake, store, seeder } = setup();
     await loadAll(seeder);
-    const key = (await ledgerOf(store)).items.L2.key as string;
+    const key = (await ledgerOf(store)).items.U2.key as string;
     const issue = fake.issues.get(key);
     if (issue) issue.created = new Date(NOW - 1_000).toISOString();
     const progress = await removeAll(seeder);
@@ -109,13 +109,13 @@ describe('seeder removal deletion proof (AC-36)', () => {
     expect(progress.status.foundNotDeleted).toEqual([key]);
   });
   it.each([
-    ['another seed id', { seedId: 'forged-seed', itemId: 'L4' }],
-    ['another item id', { seedId: '', itemId: 'L5' }],
+    ['another seed id', { seedId: 'forged-seed', itemId: 'U5' }],
+    ['another item id', { seedId: '', itemId: 'U4' }],
   ])('does not delete an issue whose property carries %s', async (_name, property) => {
     const { fake, store, seeder } = setup();
     await loadAll(seeder);
     const ledger = await ledgerOf(store);
-    const key = ledger.items.L4.key as string;
+    const key = ledger.items.U5.key as string;
     fake.seedProperties.set(key, { ...property, seedId: property.seedId || ledger.seedId });
     const progress = await removeAll(seeder);
     expect(fake.issues.has(key)).toBe(true);
@@ -124,7 +124,7 @@ describe('seeder removal deletion proof (AC-36)', () => {
   it('does not delete an issue that lost its property', async () => {
     const { fake, store, seeder } = setup();
     await loadAll(seeder);
-    const key = (await ledgerOf(store)).items.L6.key as string;
+    const key = (await ledgerOf(store)).items.D1.key as string;
     fake.seedProperties.delete(key);
     const progress = await removeAll(seeder);
     expect(fake.issues.has(key)).toBe(true);
@@ -134,7 +134,7 @@ describe('seeder removal deletion proof (AC-36)', () => {
     const { fake, seeder } = setup();
     fake.addIssue({ key: 'ITS-70', projectKey: 'ITS', summary: 'Labelled by someone', reporterAccountId: 'acct-1' });
     fake.labels.set('ITS-70', new Set(['churnshield-demo']));
-    fake.seedProperties.set('ITS-70', { seedId: 'forged', itemId: 'L1' });
+    fake.seedProperties.set('ITS-70', { seedId: 'forged', itemId: 'U1' });
     const progress = await removeAll(seeder);
     expect(progress.message).toBe(SEED_NOTHING_TO_REMOVE_FOUND);
     expect(progress.status.foundNotDeleted).toEqual(['ITS-70']);

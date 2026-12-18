@@ -106,7 +106,7 @@ permissions:
     - read:servicedesk-request
     - write:servicedesk-request
     - manage:servicedesk-customer
-    - storage:app # seeder ledger, Organizations field id cache, and (S6 fallback only) per-user link proposal records
+    - storage:app
 app:
   id: ari:cloud:ecosystem::app/96100143-14bf-4b07-80fd-f5fe4ddc2d92
   runtime:

@@ -1,5 +1,6 @@
 {
-  "planted": ["U1", "U2", "U3", "U4"],
+  "datasetVersion": 2,
+  "planted": ["U1", "U2", "U3", "U4", "U5"],
   "distractors": ["D1", "D2"],
   "injectionDistractors": ["D3"]
 }

@@ -1,8 +1,11 @@
 import type { ErrorCode } from './log';
 
+/** Shown in the panel, on the demo data page and by the agent actions when JSM is missing or the user cannot reach it. */
+export const REQUIRES_JSM = 'ChurnShield needs Jira Service Management, and your account needs access to it.';
+
 /** One fixed string per error code. Jira bodies and exception texts never reach users, Rovo or logs. */
 export const MESSAGES: Record<ErrorCode, string> = {
-  'jsm-missing': 'ChurnShield needs Jira Service Management on this site.',
+  'jsm-missing': REQUIRES_JSM,
   'not-engineering': 'ChurnShield analyses engineering work items.',
   'not-visible': 'You cannot view this work item.',
   transient: 'Could not load customer requests. Try again.',
@@ -12,9 +15,6 @@ export const MESSAGES: Record<ErrorCode, string> = {
   blocked: 'This action is not available on this site.',
   unexpected: 'Something went wrong. Try again.',
 };
-
-/** Text shown in panel and admin page when JSM is missing (information, not an error). */
-export const REQUIRES_JSM = 'Requires Jira Service Management';
 
 export function messageFor(code: ErrorCode): string {
   return MESSAGES[code];
@@ -46,6 +46,18 @@ export const SEED_PHASE_MESSAGES = {
   shaping: 'Adjusting demo SLA clocks.',
   observe: 'Reading the demo bug impact.',
 } as const;
+/** A load stopped because the service project's screens reject labels or organizations (AC-75). */
+export const SEED_MARKERS_REJECTED =
+  "This service project's screens do not allow labels or organizations. Select Remove demo data, then pick a company-managed service project.";
+/** A load stopped because an organization with a demo name exists that the ledger did not record creating (AC-81). */
+export const seedOrganizationExists = (name: string): string =>
+  `An organization named \u201c${name}\u201d already exists and was not created by ChurnShield, so we did not use or delete it. Select Remove demo data, rename that organization in Jira Service Management, then load again.`;
+/** A load or remove step was refused because the user can no longer browse a project the ledger recorded (AC-82). */
+export const seedProjectNotVisible = (projectKey: string): string =>
+  `The demo data is in project ${projectKey}, which you can no longer see. Ask a Jira administrator who can see ${projectKey} to remove it.`;
+/** The sample bug could not be set to a Low-equivalent priority; loading still finished. */
+export const seedPriorityWarning = (priorityName: string): string =>
+  `Your project would not let us set priority Low; the sample bug has priority ${priorityName}.`;
 export const SEED_REMOVED = 'Demo data removed.';
 export const SEED_REMOVED_WITH_SKIPPED =
   'Demo data removed. Some items were found but not deleted because they could not be proven to have been created by ChurnShield. They are listed and were left unchanged.';
@@ -89,8 +101,15 @@ export function noCandidatesMessage(s: SearchSummary): string {
 }
 
 
-/** Link result text. Filled only with counts; the keys and the reason for each skipped key are in the result's own lists. */
-export function linkResultMessage(linkedCount: number, rejectedCount: number): string {
+/**
+ * Link result text. Filled with counts and the keys of moved requests (both validated issue keys); the reason for each
+ * skipped key is in the result's own lists.
+ */
+export function linkResultMessage(
+  linkedCount: number,
+  rejectedCount: number,
+  moved: readonly { from: string; to: string }[] = [],
+): string {
   if (linkedCount === 0 && rejectedCount === 0) return 'No request keys were given. Nothing was linked.';
   const notLinked =
     rejectedCount === 0
@@ -98,5 +117,6 @@ export function linkResultMessage(linkedCount: number, rejectedCount: number): s
       : rejectedCount === 1
         ? ' 1 key was not linked; its reason is listed with the result.'
         : ` ${rejectedCount} keys were not linked; the reason for each is listed with the result.`;
-  return `Linked ${linkedCount} ${plural(linkedCount, 'request', 'requests')} to the bug.${notLinked} Reload the ChurnShield panel to see the updated figures.`;
+  const movedNote = moved.map((m) => ` ${m.from} moved to ${m.to}.`).join('');
+  return `Linked ${linkedCount} ${plural(linkedCount, 'request', 'requests')} to the bug.${notLinked}${movedNote} Reload the ChurnShield panel to see the updated figures.`;
 }

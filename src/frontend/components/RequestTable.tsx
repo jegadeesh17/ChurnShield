@@ -10,6 +10,7 @@ const SLA_APPEARANCE: Record<string, LozengeAppearance> = {
   'on track': 'success',
   paused: 'default',
   'no SLA': 'default',
+  'SLA not visible to you': 'default',
 };
 
 const HEAD = {

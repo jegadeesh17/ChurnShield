@@ -32,15 +32,11 @@ function walk(node: unknown, out: string[], depth: number): void {
 /** Plain text of an Atlassian Document Format value. Never throws; unknown nodes contribute their children's text. */
 export function adfToPlainText(adf: unknown): string {
   if (typeof adf === 'string') return adf;
-  try {
-    const out: string[] = [];
-    walk(adf, out, 0);
-    return out
-      .join('')
-      .replace(/[ \t]+\n/g, '\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-  } catch {
-    return '';
-  }
+  const out: string[] = [];
+  walk(adf, out, 0);
+  return out
+    .join('')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

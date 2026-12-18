@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NEEDS_AUTHENTICATION_ERR } from '@forge/api/out/api/errors';
 import { InMemoryJiraJsm, type FakeData, type FakeIssue } from '../../src/adapters/fake/jira-jsm-fake';
 import { runFindCandidates, type FindCandidatesDeps } from '../../src/actions/find-candidates';
 import { readActionInput } from '../../src/actions/payload';
+import { ApiError } from '../../src/ports/jira-jsm';
 import { messageFor } from '../../src/shared/messages';
 
 const projects: FakeData['projects'] = [
@@ -25,6 +27,12 @@ const makePort = (extra: Partial<FakeData> = {}) =>
 const depsWith = (port: InMemoryJiraJsm): FindCandidatesDeps => ({ createPort: () => port });
 
 afterEach(() => vi.restoreAllMocks());
+
+function consentError(): Error {
+  const err = new Error('needs authentication');
+  err.name = NEEDS_AUTHENTICATION_ERR;
+  return err;
+}
 
 describe('readActionInput', () => {
   it('reads top-level inputs', () => {
@@ -80,7 +88,7 @@ describe('findCandidates handler', () => {
   it('AC-42: reports that Jira Service Management is required', async () => {
     const out = await runFindCandidates({ bugKey: 'ENG-1' }, depsWith(makePort({ jsmAvailable: false })));
     expect(out.status).toBe('jsm-missing');
-    expect(out.message).toBe('ChurnShield needs Jira Service Management on this site.');
+    expect(out.message).toBe('ChurnShield needs Jira Service Management, and your account needs access to it.');
   });
   it('never throws: an exception with an email becomes a fixed error that is not logged or returned', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -102,5 +110,59 @@ describe('findCandidates handler', () => {
     const out = await runFindCandidates({ bugKey: 'ENG-1' }, depsWith(port));
     expect(out.status).toBe('error');
     expect(JSON.stringify(out)).not.toContain('example.com');
+  });
+});
+
+describe('findCandidates consent pass-through', () => {
+  it('AC-66: rethrows the consent error from the adapter factory unchanged and does not log it', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = consentError();
+    const deps: FindCandidatesDeps = {
+      createPort: () => {
+        throw err;
+      },
+    };
+    await expect(runFindCandidates({ bugKey: 'ENG-1' }, deps)).rejects.toBe(err);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('RC-01: any other error still returns the fixed message', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const port = makePort();
+    port.failNext('getBug', new Error('NEEDS_AUTHENTICATION_ERR'));
+    const out = await runFindCandidates({ bugKey: 'ENG-1' }, depsWith(port));
+    expect(out).toEqual({ status: 'error', message: messageFor('unexpected'), candidates: [] });
+  });
+});
+
+describe('findCandidates with a rejected service project', () => {
+  const twoDesks: FakeData['projects'] = [
+    ...projects,
+    { key: 'PRT', name: 'Portal only', type: 'service_desk', serviceDeskId: '2' },
+  ];
+
+  it('AC-86: returns candidates from the other projects and lists the rejected one', async () => {
+    const port = makePort({ projects: twoDesks, searchRejectedProjectKeys: ['PRT'] });
+    const out = await runFindCandidates({ bugKey: 'ENG-1', searchTerms: 'login' }, depsWith(port));
+    expect(out.status).toBe('ok');
+    expect(out.candidates.map((c) => c.key)).toEqual(['SUP-1']);
+    expect(out.searched?.skippedServiceProjects).toEqual(['PRT']);
+    expect(out.searched?.serviceProjects).toEqual(['SUP']);
+  });
+
+  it('AC-87: returns ok with no candidates and no error when every project is rejected', async () => {
+    const port = makePort({ projects: twoDesks, searchRejectedProjectKeys: ['SUP', 'PRT'] });
+    const out = await runFindCandidates({ bugKey: 'ENG-1' }, depsWith(port));
+    expect(out.status).toBe('ok');
+    expect(out.candidates).toEqual([]);
+    expect(out.searched?.skippedServiceProjects).toEqual(['PRT', 'SUP']);
+  });
+
+  it('AC-66: the consent error still passes through during the per-project retry', async () => {
+    const port = makePort({ projects: twoDesks });
+    const err = consentError();
+    port.failNext('searchRequests', new ApiError(400, 'rejected'));
+    port.failNext('searchRequests', err);
+    await expect(runFindCandidates({ bugKey: 'ENG-1' }, depsWith(port))).rejects.toBe(err);
   });
 });

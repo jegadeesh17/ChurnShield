@@ -1,8 +1,7 @@
 import { route } from '@forge/api';
-import { SLA_CONCURRENCY } from '../../config';
+import { REQUEST_READ_CONCURRENCY } from '../../config';
 import { adfToPlainText } from '../../domain/text';
-import { mapWithConcurrency } from '../../shared/concurrency';
-import { NotVisibleError, TransientApiError } from '../../ports/errors';
+import { ApiError, NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication } from '../../ports/errors';
 import type {
   BugView,
   CandidateView,
@@ -13,6 +12,7 @@ import type {
   ServiceDesk,
 } from '../../ports/jira-jsm';
 import type { Organization, SlaSnapshot, StatusCategory } from '../../ports/types';
+import { mapWithConcurrency } from '../../shared/concurrency';
 import { ORG_FIELD_CACHE_KEY, type KeyValueStore } from '../../storage/kv';
 import { request } from './request';
 
@@ -22,6 +22,7 @@ const SERVICE_DESK_LIMIT = 25;
 const SERVICE_DESK_PAGE_SIZE = 50;
 const SERVICE_DESK_MAX_PAGES = 10;
 const SEARCH_MAX_RESULTS = 100;
+const BULK_FETCH_MAX_KEYS = 100;
 const DRAFT_FIELDS = 'summary,status,resolution,fixVersions,updated';
 
 interface OrgFieldCache {
@@ -36,12 +37,15 @@ interface JsonObject {
 const asObject = (value: unknown): JsonObject =>
   typeof value === 'object' && value !== null ? (value as JsonObject) : {};
 const asString = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const asId = (value: unknown): string | null =>
+  typeof value === 'string' || typeof value === 'number' ? String(value) : null;
 const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
 async function readJson(response: { json(): Promise<unknown> }): Promise<unknown> {
   try {
     return await response.json();
-  } catch {
+  } catch (error) {
+    rethrowIfNeedsAuthentication(error);
     throw new TransientApiError('unreadable response');
   }
 }
@@ -115,8 +119,8 @@ export class LiveJiraJsm implements JiraJsmPort {
   constructor(private readonly deps: { store: KeyValueStore; clock: () => number }) {}
 
   async getJsmStatus(): Promise<'available' | 'missing'> {
-    const response = await request(route`/rest/servicedeskapi/info`, { passStatuses: [404] });
-    return response.status === 404 ? 'missing' : 'available';
+    const response = await request(route`/rest/servicedeskapi/info`, { passStatuses: [403, 404] });
+    return response.status === 403 || response.status === 404 ? 'missing' : 'available';
   }
 
   async getBug(key: string): Promise<BugView> {
@@ -138,6 +142,7 @@ export class LiveJiraJsm implements JiraJsmPort {
       key: asString(body.key) ?? key,
       summary: asString(fields.summary) ?? '',
       priorityName: asString(asObject(fields.priority).name),
+      priorityId: asId(asObject(fields.priority).id),
       projectType: asString(asObject(fields.project).projectTypeKey) ?? '',
       linkedIssueKeys,
     };
@@ -147,30 +152,60 @@ export class LiveJiraJsm implements JiraJsmPort {
     const unique = [...new Set(keys)];
     if (unique.length === 0) return [];
     const orgFieldId = await this.getOrganizationsFieldId();
-    const fieldList = ['status', 'project', 'reporter', ...(orgFieldId ? [orgFieldId] : [])].join(',');
-    // Bulk fetch does not report unknown keys (spike S10), so each key is read on its own.
-    const views = await mapWithConcurrency(unique, SLA_CONCURRENCY, async (key) => {
+    const fieldList = ['status', 'project', 'reporter', ...(orgFieldId ? [orgFieldId] : [])];
+    // One bulk call per 100 keys, one after another. Keys the user cannot view, keys that no longer
+    // exist and keys listed in issueErrors are absent from `issues`, so they are left out. A moved
+    // key comes back under its new key. When the bulk call fails as a whole with 400, 403 or 404, the
+    // chunk is read key by key instead, so one unreadable key cannot fail the panel (AC-11).
+    const views: RequestView[] = [];
+    const toView = (entry: JsonObject, fallbackKey: string | null): RequestView | undefined => {
+      const key = asString(entry.key) ?? fallbackKey;
+      if (key === null) return undefined;
+      const fields = asObject(entry.fields);
+      const project = asObject(fields.project);
+      const status = asObject(fields.status);
+      return {
+        key,
+        projectKey: asString(project.key) ?? '',
+        isServiceRequest: project.projectTypeKey === 'service_desk',
+        statusCategory: toStatusCategory(asObject(status.statusCategory).key),
+        organizations: orgFieldId ? toOrganizations(fields[orgFieldId]) : [],
+        reporterDisplayName: asString(asObject(fields.reporter).displayName),
+      };
+    };
+    const readOne = async (key: string): Promise<RequestView | undefined> => {
       try {
-        const response = await request(route`/rest/api/3/issue/${key}?fields=${fieldList}`);
-        const body = asObject(await readJson(response));
-        const fields = asObject(body.fields);
-        const project = asObject(fields.project);
-        const status = asObject(fields.status);
-        const view: RequestView = {
-          key: asString(body.key) ?? key,
-          projectKey: asString(project.key) ?? '',
-          isServiceRequest: project.projectTypeKey === 'service_desk',
-          statusCategory: toStatusCategory(asObject(status.statusCategory).key),
-          organizations: orgFieldId ? toOrganizations(fields[orgFieldId]) : [],
-          reporterDisplayName: asString(asObject(fields.reporter).displayName),
-        };
-        return view;
+        const response = await request(route`/rest/api/3/issue/${key}?fields=${fieldList.join(',')}`);
+        return toView(asObject(await readJson(response)), key);
       } catch (error) {
-        if (error instanceof NotVisibleError) return null;
+        rethrowIfNeedsAuthentication(error);
+        if (error instanceof NotVisibleError) return undefined;
         throw error;
       }
-    });
-    return views.filter((view): view is RequestView => view !== null);
+    };
+    for (let from = 0; from < unique.length; from += BULK_FETCH_MAX_KEYS) {
+      const chunk = unique.slice(from, from + BULK_FETCH_MAX_KEYS);
+      let response;
+      try {
+        response = await request(route`/rest/api/3/issue/bulkfetch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ issueIdsOrKeys: chunk, fields: fieldList }),
+        });
+      } catch (error) {
+        rethrowIfNeedsAuthentication(error);
+        if (!(error instanceof NotVisibleError) && !(error instanceof ApiError && error.status === 400)) throw error;
+        const single = await mapWithConcurrency(chunk, REQUEST_READ_CONCURRENCY, readOne);
+        for (const view of single) if (view) views.push(view);
+        continue;
+      }
+      const body = asObject(await readJson(response));
+      for (const entry of asArray(body.issues).map(asObject)) {
+        const view = toView(entry, null);
+        if (view) views.push(view);
+      }
+    }
+    return views;
   }
 
   async getSla(requestKey: string): Promise<SlaSnapshot> {

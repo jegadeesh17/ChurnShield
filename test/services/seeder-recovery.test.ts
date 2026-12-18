@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryJiraJsm } from '../../src/adapters/fake/jira-jsm-fake';
 import { TransientApiError } from '../../src/ports/jira-jsm';
-import { DATASET, ORGANIZATION_NAMES } from '../../src/services/seeder/dataset';
+import { DATASET, ORGANIZATION_NAMES, type SeedItemSpec } from '../../src/services/seeder/dataset';
 import { loadLedger } from '../../src/services/seeder/ledger';
 import { createSeeder, orgItemId, type SeedProgress, type SeedTarget } from '../../src/services/seeder/seeder';
 import { SEED_LOADED, SEED_LOADED_WITH_UNRESOLVED, SEED_OTHER_ADMIN } from '../../src/shared/messages';
@@ -69,20 +69,20 @@ describe('seeder recovery of interrupted loads', () => {
     const { fake, store, seeder } = setup();
     failAfterCreate(fake, 'createRequest', 3);
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
-    expect((await loadLedger(store))?.items.L3?.state).toBe('creating');
+    expect((await loadLedger(store))?.items.U3?.state).toBe('creating');
     const progress = await loadAll(seeder);
     expect(progress.status.state).toBe('loaded');
     expect(progress.message).toBe(SEED_LOADED);
     const ledger = await loadLedger(store);
-    expect(ledger?.items.L3?.state).toBe('marked');
-    expect(fake.issues.get(ledger?.items.L3?.key as string)?.summary).toBe(DATASET.find((i) => i.id === 'L3')?.summary);
-    expect(countWrites(fake, 'createRequest')).toBe(13);
-    expect(fake.issues.size).toBe(14);
-    expect(fake.links).toHaveLength(6);
+    expect(ledger?.items.U3?.state).toBe('marked');
+    expect(fake.issues.get(ledger?.items.U3?.key as string)?.summary).toBe(DATASET.find((i) => i.id === 'U3')?.summary);
+    expect(countWrites(fake, 'createRequest')).toBe(8);
+    expect(fake.issues.size).toBe(9);
+    expect(fake.links).toHaveLength(0);
     expectNoDuplicates(fake);
   });
 
-  it('adopts a creating bug the same way and still links the requests', async () => {
+  it('adopts a creating bug the same way and creates no link', async () => {
     const { fake, store, seeder } = setup();
     failAfterCreate(fake, 'createBug', 1);
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
@@ -90,7 +90,7 @@ describe('seeder recovery of interrupted loads', () => {
     expect(progress.status.created.bug).toBe('PLAT-1');
     expect((await loadLedger(store))?.items.bug?.state).toBe('marked');
     expect(countWrites(fake, 'createBug')).toBe(1);
-    expect(fake.links).toHaveLength(6);
+    expect(fake.links).toHaveLength(0);
   });
 
   it('makes a creating issue unresolved, reports it and creates no fresh copy when nothing matches', async () => {
@@ -99,14 +99,14 @@ describe('seeder recovery of interrupted loads', () => {
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
     const progress = await loadAll(seeder);
     const ledger = await loadLedger(store);
-    expect(ledger?.items.L1?.state).toBe('unresolved');
-    expect(ledger?.items.L1?.key).toBeUndefined();
+    expect(ledger?.items.U1?.state).toBe('unresolved');
+    expect(ledger?.items.U1?.key).toBeUndefined();
     expect(progress.done).toBe(true);
     expect(progress.message).toBe(SEED_LOADED_WITH_UNRESOLVED);
-    expect(countWrites(fake, 'createRequest')).toBe(12);
-    expect(fake.issues.size).toBe(13);
-    expect(fake.links).toHaveLength(5);
-    expect(progress.status.created.linked).toHaveLength(5);
+    expect(countWrites(fake, 'createRequest')).toBe(7);
+    expect(fake.issues.size).toBe(8);
+    expect(fake.links).toHaveLength(0);
+    expect(progress.status.created.unlinked).toHaveLength(7);
     expect(fake.writeLog.some((w) => w.method === 'deleteIssue')).toBe(false);
     expectNoDuplicates(fake);
   });
@@ -115,7 +115,7 @@ describe('seeder recovery of interrupted loads', () => {
     const { fake, store, seeder } = setup();
     failAfterCreate(fake, 'createRequest', 2);
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
-    const twin = DATASET.find((i) => i.id === 'L2');
+    const twin = DATASET.find((i) => i.id === 'U2');
     fake.addIssue({
       key: 'ITS-99',
       projectKey: 'ITS',
@@ -125,8 +125,8 @@ describe('seeder recovery of interrupted loads', () => {
     });
     const progress = await loadAll(seeder);
     const ledger = await loadLedger(store);
-    expect(ledger?.items.L2?.state).toBe('unresolved');
-    expect(ledger?.items.L2?.key).toBeUndefined();
+    expect(ledger?.items.U2?.state).toBe('unresolved');
+    expect(ledger?.items.U2?.key).toBeUndefined();
     expect(progress.message).toBe(SEED_LOADED_WITH_UNRESOLVED);
     expect(fake.seedProperties.has('ITS-99')).toBe(false);
     expect(fake.links.some((l) => l.to === 'ITS-99')).toBe(false);
@@ -140,12 +140,12 @@ describe('seeder recovery of interrupted loads', () => {
     fake.addIssue({
       key: 'ITS-50',
       projectKey: 'ITS',
-      summary: DATASET.find((i) => i.id === 'L1')?.summary as string,
+      summary: DATASET.find((i) => i.id === 'U1')?.summary as string,
       created: new Date(NOW - 5 * 60_000).toISOString(),
       reporterAccountId: fake.accountId,
     });
     await loadAll(seeder);
-    expect((await loadLedger(store))?.items.L1?.state).toBe('unresolved');
+    expect((await loadLedger(store))?.items.U1?.state).toBe('unresolved');
     expect(fake.seedProperties.has('ITS-50')).toBe(false);
   });
 
@@ -160,7 +160,7 @@ describe('seeder recovery of interrupted loads', () => {
     expect(progress.done).toBe(true);
     expect(progress.message).toBe(SEED_OTHER_ADMIN);
     expect(await loadLedger(store)).toEqual(ledgerBefore);
-    expect(ledgerBefore?.items.L3?.state).toBe('creating');
+    expect(ledgerBefore?.items.U3?.state).toBe('creating');
     expect(fake.callLog.filter((c) => c.startsWith('findBySummary'))).toEqual([]);
     expect(fake.writeLog).toHaveLength(writesBefore);
     expect(fake.writeLog.some((w) => w.method === 'deleteIssue')).toBe(false);
@@ -215,8 +215,8 @@ describe('seeder recovery of interrupted loads', () => {
     await loadAll(seeder);
     const ledger = await loadLedger(store);
     for (const spec of DATASET) expect(ledger?.items[spec.id]?.state).toBe('marked');
-    expect(fake.seedProperties.size).toBe(14);
-    expect(countWrites(fake, 'setSeedMarkers')).toBe(14);
+    expect(fake.seedProperties.size).toBe(9);
+    expect(countWrites(fake, 'setSeedMarkers')).toBe(9);
   });
 
   describe('AC-37: an interruption at any phase resumes without duplicates or errors', () => {
@@ -231,14 +231,14 @@ describe('seeder recovery of interrupted loads', () => {
         expect(progress.done).toBe(true);
         expect(progress.status.state).toBe('loaded');
         expect(progress.message).toBe(SEED_LOADED);
-        expect(fake.issues.size).toBe(14);
+        expect(fake.issues.size).toBe(9);
         expect(fake.organizations.size).toBe(ORGANIZATION_NAMES.length);
-        expect(fake.links).toHaveLength(6);
+        expect(fake.links).toHaveLength(0);
         expectNoDuplicates(fake);
       });
     }
 
-    for (const method of ['createOrganization', 'createBug', 'createRequest', 'setSeedMarkers', 'createRelatesLink']) {
+    for (const method of ['createOrganization', 'createBug', 'createRequest', 'setSeedMarkers']) {
       it(`${method} fails before anything is written`, async () => {
         const { fake, seeder } = setup();
         fake.failNext(method, new TransientApiError());
@@ -247,7 +247,7 @@ describe('seeder recovery of interrupted loads', () => {
         expect(progress.done).toBe(true);
         expect(progress.status.state).toBe('loaded');
         expect(fake.organizations.size).toBe(ORGANIZATION_NAMES.length);
-        expect(fake.issues.size).toBeLessThanOrEqual(14);
+        expect(fake.issues.size).toBeLessThanOrEqual(9);
         expect(new Set(summaries(fake)).size).toBe(fake.issues.size);
         expectNoDuplicates(fake);
         expect(fake.writeLog.some((w) => w.method === 'deleteIssue')).toBe(false);
@@ -255,18 +255,29 @@ describe('seeder recovery of interrupted loads', () => {
     }
 
     it('a link call that fails after the link exists does not create a second link', async () => {
-      const { fake, seeder } = setup();
-      const original = fake.createRelatesLink.bind(fake);
-      let calls = 0;
-      fake.createRelatesLink = async (bug, request) => {
-        await original(bug, request);
-        if (++calls === 1) throw new TransientApiError();
-      };
-      await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
-      const progress = await loadAll(seeder);
-      expect(progress.status.state).toBe('loaded');
-      expect(fake.links).toHaveLength(6);
-      expectNoDuplicates(fake);
+      const specs = DATASET as SeedItemSpec[];
+      const original = [...specs];
+      const index = specs.findIndex((spec) => spec.id === 'U1');
+      specs[index] = { ...specs[index], linked: true }; // the dataset links nothing, so flag one request for the generic link phase
+      try {
+        const { fake, seeder } = setup();
+        const createLink = fake.createRelatesLink.bind(fake);
+        let calls = 0;
+        fake.createRelatesLink = async (bug, request) => {
+          await createLink(bug, request);
+          if (++calls === 1) throw new TransientApiError();
+        };
+        await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
+        const progress = await loadAll(seeder);
+        expect(progress.status.state).toBe('loaded');
+        expect(calls).toBe(1);
+        expect(fake.links).toHaveLength(1);
+        expectNoDuplicates(fake);
+      } finally {
+        original.forEach((spec, i) => {
+          specs[i] = spec;
+        });
+      }
     });
   });
 });

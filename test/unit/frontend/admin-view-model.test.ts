@@ -1,9 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import type { SeedStatusView } from '../../../src/services/seeder/seeder';
-import { REQUIRES_JSM, NO_SERVICE_PROJECT } from '../../../src/shared/messages';
+import {
+  NO_REQUEST_TYPE,
+  NO_SERVICE_PROJECT,
+  REQUIRES_JSM,
+  SEED_BUSY,
+  SEED_MARKERS_REJECTED,
+  SEED_OTHER_ADMIN,
+  SEED_REMOVING,
+  seedProjectNotVisible,
+} from '../../../src/shared/messages';
 import type { AdminResult } from '../../../src/resolvers/admin';
 import type { SeedProgress } from '../../../src/services/seeder/seeder';
-import { defaultSelection, formatObservedSla, toAdminViewModel, toStepNotice } from '../../../src/frontend/admin-view-model';
+import {
+  defaultSelection,
+  formatObservedSla,
+  selectNotices,
+  toAdminViewModel,
+  toStepNotice,
+  type StepNotice,
+} from '../../../src/frontend/admin-view-model';
 
 const DESK_A = { id: '10', projectKey: 'ITS', projectName: 'IT Support' };
 const DESK_B = { id: '11', projectKey: 'HR', projectName: 'HR Help' };
@@ -178,7 +194,7 @@ describe('toAdminViewModel', () => {
     expect(vm.stateText).toBe('Demo data is being removed. Finish removing it first.');
   });
 
-  it('AC-41: JSM missing disables Load and shows "Requires Jira Service Management"', () => {
+  it('AC-41: JSM missing disables Load and shows "ChurnShield needs Jira Service Management, and your account needs access to it."', () => {
     const vm = toAdminViewModel({
       status: status({ jsm: 'missing', serviceDesks: [], engineeringProjects: [], blockedReason: REQUIRES_JSM }),
       busy: false,
@@ -187,7 +203,7 @@ describe('toAdminViewModel', () => {
     });
     expect(vm.loadEnabled).toBe(false);
     expect(vm.removeEnabled).toBe(false);
-    expect(vm.blockedText).toBe('Requires Jira Service Management');
+    expect(vm.blockedText).toBe('ChurnShield needs Jira Service Management, and your account needs access to it.');
   });
 
   it('AC-39: a blocked site disables Load and shows the reason even with a selection', () => {
@@ -218,7 +234,7 @@ describe('toAdminViewModel', () => {
     expect(vm.pickersEnabled).toBe(false);
   });
 
-  it('loaded: lists the bug, linked and unlinked keys, organizations and observed SLA counts', () => {
+  it('loaded: lists the bug, linked and created request keys, organizations and observed SLA counts', () => {
     const vm = toAdminViewModel({
       status: status({
         state: 'loaded',
@@ -236,10 +252,26 @@ describe('toAdminViewModel', () => {
     expect(vm.createdLines).toEqual([
       'Bug: PLAT-1',
       'Linked requests: ITS-1, ITS-2',
-      'Unlinked requests: ITS-7',
+      'Customer requests: ITS-7',
       'Organizations: Acme Analytics [demo], Globex Retail [demo]',
       'Observed SLA states: 1 breached, 1 near breach, 2 on track, 1 paused, 1 no SLA',
     ]);
+  });
+
+  it('lists request keys in project then numeric order without changing the stored order', () => {
+    const unlinked = ['ITS-6365', 'ITS-10', 'ITS-6361'];
+    const linked = ['PAY-2', 'ITS-9', 'ITS-100'];
+    const vm = toAdminViewModel({
+      status: status({
+        state: 'loaded',
+        created: { bug: 'PLAT-1', linked, unlinked, organizations: [] },
+      }),
+      busy: false,
+      ...chosen,
+    });
+    expect(vm.createdLines).toContain('Customer requests: ITS-10, ITS-6361, ITS-6365');
+    expect(vm.createdLines).toContain('Linked requests: ITS-9, ITS-100, PAY-2');
+    expect(unlinked).toEqual(['ITS-6365', 'ITS-10', 'ITS-6361']);
   });
 
   it('lists items that removal found but did not delete', () => {
@@ -257,6 +289,133 @@ describe('formatObservedSla', () => {
     expect(formatObservedSla({ breached: 0, nearBreach: 0, onTrack: 0, paused: 0, noSla: 0 })).toBe(
       'Observed SLA states: 0 breached, 0 near breach, 0 on track, 0 paused, 0 no SLA',
     );
+  });
+
+  it('AC-74: adds the number of SLAs the viewer cannot see when it is above zero', () => {
+    expect(formatObservedSla({ breached: 1, nearBreach: 0, onTrack: 2, paused: 0, noSla: 1, notVisible: 3 })).toBe(
+      'Observed SLA states: 1 breached, 0 near breach, 2 on track, 0 paused, 1 no SLA, 3 SLA not visible',
+    );
+  });
+
+  it.each([[0], [undefined], [-2], [Number.NaN]])('AC-74: leaves the count out when notVisible is %s', (notVisible) => {
+    const line = formatObservedSla({ breached: 0, nearBreach: 0, onTrack: 0, paused: 0, noSla: 0, notVisible });
+    expect(line).toBe('Observed SLA states: 0 breached, 0 near breach, 0 on track, 0 paused, 0 no SLA');
+  });
+});
+
+describe('sample bug priority (AC-69, AC-70)', () => {
+  const view = (extra: Partial<SeedStatusView>) =>
+    toAdminViewModel({ status: status({ state: 'loaded', target: TARGET, ...extra }), busy: false, ...chosen });
+
+  it('AC-69: shows the priority name right after the bug', () => {
+    const vm = view({ created: { bug: 'PLAT-1', linked: [], unlinked: [], organizations: [] }, bugPriority: { name: 'Low', lowEquivalent: true } });
+    expect(vm.createdLines).toEqual(['Bug: PLAT-1', 'Sample bug priority: Low']);
+    expect(vm.priorityWarningText).toBeNull();
+  });
+
+  it('AC-70: warns when the project would not take a Low-equivalent priority', () => {
+    const vm = view({ bugPriority: { name: 'Medium', lowEquivalent: false } });
+    expect(vm.createdLines).toContain('Sample bug priority: Medium');
+    expect(vm.priorityWarningText).toBe('Your project would not let us set priority Low; the sample bug has priority Medium.');
+  });
+
+  it('shows neither line for a ledger written before the priority was recorded', () => {
+    const vm = view({});
+    expect(vm.createdLines.some((l) => l.includes('priority'))).toBe(false);
+    expect(vm.priorityWarningText).toBeNull();
+  });
+
+  it('shows nothing before the first status read', () => {
+    const vm = toAdminViewModel({ status: null, busy: true, ...chosen });
+    expect(vm.priorityWarningText).toBeNull();
+  });
+});
+
+describe('selectNotices (AC-85)', () => {
+  const stepError: StepNotice = { appearance: 'error', title: 'Something went wrong', text: 'Removing demo data failed.' };
+  const stepOk: StepNotice = { appearance: 'success', title: 'Completed', text: 'Demo data loaded.' };
+
+  it('a failed status read replaces a failed step notice, leaving one error', () => {
+    expect(selectNotices({ step: stepError, statusError: 'Reading failed.', blockedText: null })).toEqual({
+      step: null,
+      statusError: 'Reading failed.',
+      blockedText: null,
+      priorityWarningText: null,
+    });
+  });
+
+  it.each([
+    ['load', 'Loading demo data failed and the page could not read its status. Select Try again, then run the step again.'],
+    ['remove', 'Removing demo data failed and the page could not read its status. Select Try again, then run the step again.'],
+  ] as const)(
+    'AC-85: when the %s step failed and the status read failed too, the one notice names both',
+    (operation, text) => {
+      const out = selectNotices({ step: stepError, statusError: 'Reading failed.', blockedText: null, operation });
+      expect(out.step).toBeNull();
+      expect(out.statusError).toBe(text);
+    },
+  );
+
+  it('AC-85: a failed status read with no failed step keeps its own text', () => {
+    const out = selectNotices({ step: null, statusError: 'Reading failed.', blockedText: null, operation: 'load' });
+    expect(out.statusError).toBe('Reading failed.');
+  });
+
+  it('AC-85: a status error next to a step that did not fail keeps its own text', () => {
+    const out = selectNotices({ step: stepOk, statusError: 'Reading failed.', blockedText: null, operation: 'load' });
+    expect(out.statusError).toBe('Reading failed.');
+  });
+
+  it('keeps a step notice that is not an error next to a status error', () => {
+    expect(selectNotices({ step: stepOk, statusError: 'Reading failed.', blockedText: null }).step).toBe(stepOk);
+  });
+
+  it('a refused step is not a failed step: a status error next to it keeps its own text, as a separate notice', () => {
+    const refused: StepNotice = { appearance: 'warning', title: 'Not completed', text: 'Another demo data operation is running.' };
+    const out = selectNotices({ step: refused, statusError: 'Reading failed.', blockedText: null, operation: 'load' });
+    expect(out.step).toBe(refused);
+    expect(out.statusError).toBe('Reading failed.');
+  });
+
+  it('keeps a step error when the status read worked', () => {
+    expect(selectNotices({ step: stepError, statusError: null, blockedText: null }).step).toBe(stepError);
+  });
+
+  it('AC-81: shows the blocked text once when the step notice already carries it', () => {
+    const refused: StepNotice = { appearance: 'warning', title: 'Not completed', text: 'An organization named \u201cX [demo]\u201d already exists.' };
+    const out = selectNotices({ step: refused, statusError: null, blockedText: refused.text });
+    expect(out.step).toBe(refused);
+    expect(out.blockedText).toBeNull();
+  });
+
+  it('AC-70: shows the priority warning once when the step notice already carries it', () => {
+    const warning = 'Your project would not let us set priority Low; the sample bug has priority Medium.';
+    const carried: StepNotice = { appearance: 'warning', title: 'Completed with items to review', text: warning };
+    const withOther: StepNotice = {
+      appearance: 'warning',
+      title: 'Completed with items to review',
+      text: `Demo data loaded, but some items could not be verified. ${warning}`,
+    };
+    expect(selectNotices({ step: carried, statusError: null, blockedText: null, priorityWarningText: warning }).priorityWarningText).toBeNull();
+    expect(selectNotices({ step: withOther, statusError: null, blockedText: null, priorityWarningText: warning }).priorityWarningText).toBeNull();
+  });
+
+  it('AC-70: shows the priority warning when no step notice carries it', () => {
+    const warning = 'Your project would not let us set priority Low; the sample bug has priority Medium.';
+    expect(selectNotices({ step: null, statusError: null, blockedText: null, priorityWarningText: warning }).priorityWarningText).toBe(warning);
+    expect(selectNotices({ step: stepOk, statusError: null, blockedText: null, priorityWarningText: warning }).priorityWarningText).toBe(warning);
+  });
+
+  it('AC-70: shows the priority warning when the failed status read replaced the step notice that carried it', () => {
+    const warning = 'Your project would not let us set priority Low; the sample bug has priority Medium.';
+    const carried: StepNotice = { appearance: 'error', title: 'Something went wrong', text: warning };
+    const out = selectNotices({ step: carried, statusError: 'Reading failed.', blockedText: null, priorityWarningText: warning });
+    expect(out.priorityWarningText).toBe(warning);
+  });
+
+  it('shows the blocked text when no step notice repeats it', () => {
+    expect(selectNotices({ step: stepOk, statusError: null, blockedText: 'Blocked.' }).blockedText).toBe('Blocked.');
+    expect(selectNotices({ step: null, statusError: null, blockedText: 'Blocked.' }).blockedText).toBe('Blocked.');
   });
 });
 
@@ -282,10 +441,10 @@ describe('toStepNotice', () => {
     });
   });
 
-  it('refused outcome is an error notice with a neutral title that does not claim nothing changed', () => {
+  it('refused outcome is a warning notice with a neutral title that does not claim nothing changed', () => {
     const notice = toStepNotice(step('refused', 'Another demo data operation is running. Try again in a minute.', 'busy'));
     expect(notice).toEqual({
-      appearance: 'error',
+      appearance: 'warning',
       title: 'Not completed',
       text: 'Another demo data operation is running. Try again in a minute.',
     });
@@ -297,12 +456,29 @@ describe('toStepNotice', () => {
     const text = 'Demo data loaded.';
     expect(toStepNotice(step('success', text)).appearance).toBe('success');
     expect(toStepNotice(step('warning', text)).appearance).toBe('warning');
-    expect(toStepNotice(step('refused', text)).appearance).toBe('error');
+    expect(toStepNotice(step('refused', text)).appearance).toBe('warning');
+  });
+
+  it.each([
+    ['blocked', 'An organization named \u201cAcme Analytics [demo]\u201d already exists.'],
+    ['blocked', SEED_MARKERS_REJECTED],
+    ['blocked', REQUIRES_JSM],
+    ['project-not-visible', seedProjectNotVisible('ITS')],
+    ['busy', SEED_BUSY],
+    ['removing', SEED_REMOVING],
+    ['other-admin', SEED_OTHER_ADMIN],
+    ['blocked', NO_REQUEST_TYPE],
+  ])('a step refused for a setup reason (%s) is a warning titled "Not completed" with its own text', (phase, message) => {
+    expect(toStepNotice(step('refused', message, phase))).toEqual({
+      appearance: 'warning',
+      title: 'Not completed',
+      text: message,
+    });
   });
 
   it('an invalid project choice says to choose both projects, not to check issue keys', () => {
     const notice = toStepNotice(step('refused', 'The request was not valid. Check the issue keys and try again.', 'invalid'));
-    expect(notice.appearance).toBe('error');
+    expect(notice.appearance).toBe('warning');
     expect(notice.text).toBe('Choose a service project and an engineering project, then load again.');
     expect(notice.text).not.toContain('issue keys');
   });
@@ -314,6 +490,14 @@ describe('toStepNotice', () => {
       text: 'Only Jira administrators can manage demo data.',
     });
   });
+
+  it.each(['transient', 'api-error', 'unexpected', 'not-visible'] as const)(
+    'a failed step (error envelope %s) stays an error notice',
+    (code) => {
+      const notice = toStepNotice({ ok: false, code, message: 'Loading demo data failed. Try again.' });
+      expect(notice).toEqual({ appearance: 'error', title: 'Something went wrong', text: 'Loading demo data failed. Try again.' });
+    },
+  );
 
   it('an invalid-input error envelope also avoids the issue-key wording', () => {
     const notice = toStepNotice({

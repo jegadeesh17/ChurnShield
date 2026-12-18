@@ -76,7 +76,7 @@ describe('resuming a partial load uses the ledger (AC-36, AC-37)', () => {
     const projects = [...fake.issues.values()].map((i) => i.projectKey);
     expect(projects.filter((p) => p === 'SUP' || p === 'OPS')).toEqual([]);
     expect(projects.filter((p) => p === 'PLAT')).toHaveLength(1);
-    expect(projects.filter((p) => p === 'ITS')).toHaveLength(13);
+    expect(projects.filter((p) => p === 'ITS')).toHaveLength(8);
 
     const removed = await removeAll(seeder);
     expect(removed.message).toBe(SEED_REMOVED);
@@ -92,7 +92,7 @@ describe('resuming a partial load uses the ledger (AC-36, AC-37)', () => {
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
     const progress = await loadAll(seeder, { serviceDeskId: 'nope', engineeringProjectKey: 'NOPE' });
     expect(progress.status.state).toBe('loaded');
-    expect(fake.issues.size).toBe(14);
+    expect(fake.issues.size).toBe(9);
   });
 
   it('still rejects an unknown pick when no load has started', async () => {
@@ -109,7 +109,7 @@ describe('removal after an interrupted load (AC-35, AC-36, AC-37)', () => {
     const { fake, store, seeder } = setup();
     failAfterCreate(fake, 'createRequest', 3);
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
-    expect((await loadLedger(store))?.items.L3?.state).toBe('creating');
+    expect((await loadLedger(store))?.items.U3?.state).toBe('creating');
     expect(fake.issues.size).toBe(1 + 3);
 
     const removed = await removeAll(seeder);
@@ -159,7 +159,7 @@ describe('removal after an interrupted load (AC-35, AC-36, AC-37)', () => {
     const { fake, store, seeder } = setup();
     failAfterCreate(fake, 'createRequest', 2);
     await expect(loadAll(seeder)).rejects.toBeInstanceOf(TransientApiError);
-    const twin = DATASET.find((i) => i.id === 'L2');
+    const twin = DATASET.find((i) => i.id === 'U2');
     fake.addIssue({
       key: 'ITS-99',
       projectKey: 'ITS',
@@ -191,18 +191,16 @@ describe('removal after an interrupted load (AC-35, AC-36, AC-37)', () => {
 });
 
 describe('demo organizations that already exist', () => {
-  it('a load reuses an existing demo organization instead of creating a duplicate', async () => {
+  it('a load stops at an existing demo organization it did not create and never deletes it (AC-81)', async () => {
     const { fake, store, seeder } = setup();
     const existing = await fake.createOrganization(ORGANIZATION_NAMES[0], '1');
     const progress = await loadAll(seeder);
-    expect(progress.status.state).toBe('loaded');
-    expect(fake.organizations.size).toBe(ORGANIZATION_NAMES.length);
-    expect(fake.writeLog.filter((w) => w.method === 'createOrganization')).toHaveLength(ORGANIZATION_NAMES.length);
-    const item = (await loadLedger(store))?.items[orgItemId(ORGANIZATION_NAMES[0])];
-    expect(item?.orgId).toBe(existing.id);
-    // The seeder did not create it, so removal leaves it and reports it.
-    expect(item?.createdByUs).toBe(false);
+    expect(progress.outcome).toBe('warning');
+    expect(progress.status.state).toBe('partial');
+    expect(progress.status.foundNotDeleted).toEqual([ORGANIZATION_NAMES[0]]);
+    expect((await loadLedger(store))?.items[orgItemId(ORGANIZATION_NAMES[0])]).toBeUndefined();
     const removed = await removeAll(seeder);
+    expect(removed.outcome).toBe('warning');
     expect(removed.status.foundNotDeleted).toEqual([ORGANIZATION_NAMES[0]]);
     expect(fake.organizations.has(existing.id)).toBe(true);
     expect(fake.organizations.size).toBe(1);

@@ -15,7 +15,7 @@ vi.mock('@forge/api', async (importOriginal) => {
 
 import api, { type Route } from '@forge/api';
 import { LiveDemoData, jqlString } from '../../src/adapters/live/demo-data-live';
-import { ApiError, NotVisibleError } from '../../src/ports/jira-jsm';
+import { ApiError, MarkersRejectedError, NotVisibleError, TransientApiError } from '../../src/ports/jira-jsm';
 import { MemoryStore } from '../../src/storage/kv';
 import fieldList from './fixtures/field-list.json';
 import issueSeedEvidence from './fixtures/issue-seed-evidence.json';
@@ -52,8 +52,15 @@ interface MockOptions {
   organizationPages?: { id: string; name: string }[][];
   requestTypes?: { id: string; required: string[] }[];
   issueTypes?: { id: string; name: string; subtask: boolean }[];
-  priorities?: string[];
+  /** The priorities the site has, in the order and with the ids Jira gives them. */
+  priorities?: { id: string; name: string }[];
+  /** Statuses the PUT of a priority answers with: the edit is rejected when set. */
+  priorityEditRejected?: boolean;
   searchPageSize?: number;
+  /** Status the label write answers with, as a project whose screens have no labels field does (400). */
+  labelsStatus?: number;
+  /** Status the Organizations field write answers with. */
+  organizationsStatus?: number;
   organizationUsers?: Record<string, number>;
   userPageSize?: number;
 }
@@ -77,7 +84,13 @@ function jiraWithWrites(options: MockOptions = {}) {
     { id: '10001', name: 'Bug', subtask: false },
     { id: '10002', name: 'Sub-task', subtask: true },
   ];
-  const priorities = options.priorities ?? ['Highest', 'High', 'Medium', 'Low', 'Lowest'];
+  const priorities = options.priorities ?? [
+    { id: '1', name: 'Highest' },
+    { id: '2', name: 'High' },
+    { id: '3', name: 'Medium' },
+    { id: '4', name: 'Low' },
+    { id: '5', name: 'Lowest' },
+  ];
   let nextOrg = 4;
 
   const addIssue = (projectKey: string, summary: string, priority: string | null): MockIssue => {
@@ -95,6 +108,23 @@ function jiraWithWrites(options: MockOptions = {}) {
     return issue;
   };
 
+  const issueBodyOf = (issue: MockIssue): unknown => {
+    const project = projects.find((x) => x.key === issue.projectKey);
+    return {
+      key: issue.key,
+      fields: {
+        summary: issue.summary,
+        priority: issue.priority ? { name: issue.priority } : null,
+        project: { ...issueSeedEvidence.fields.project, key: issue.projectKey, projectTypeKey: project?.projectTypeKey },
+        issuelinks: [],
+        status: { name: 'Open', statusCategory: { key: 'new' } },
+        reporter: issueSeedEvidence.fields.reporter,
+        created: issue.created,
+        [ORG_FIELD]: issue.orgIds.map((id) => ({ id, name: orgs.get(id) ?? '' })),
+      },
+    };
+  };
+
   const handler = async (path: Route, init: Init = {}): Promise<Response> => {
     const url = new URL(path.value, 'https://example.atlassian.net');
     const method = init.method ?? 'GET';
@@ -103,6 +133,11 @@ function jiraWithWrites(options: MockOptions = {}) {
     const p = url.pathname;
 
     if (p === '/rest/api/3/mypermissions') {
+      const projectKey = url.searchParams.get('projectKey');
+      if (projectKey !== null) {
+        if (!projects.some((x) => x.key === projectKey)) return json({}, 404);
+        return json({ permissions: { BROWSE_PROJECTS: { key: 'BROWSE_PROJECTS', havePermission: true } } });
+      }
       return json({ permissions: { ADMINISTER: { key: 'ADMINISTER', havePermission: true } } });
     }
     if (p === '/rest/api/3/project/search') {
@@ -115,14 +150,15 @@ function jiraWithWrites(options: MockOptions = {}) {
     }
     const metaMatch = /^\/rest\/api\/3\/issue\/createmeta\/([A-Z0-9_]+)\/issuetypes$/.exec(p);
     if (metaMatch) return json({ issueTypes });
-    if (p === '/rest/api/3/priority') return json(priorities.map((name) => ({ name })));
+    if (p === '/rest/api/3/priority') return json(priorities.map((priority) => ({ ...priority })));
     if (p === '/rest/api/3/field') return json(fieldList);
 
     if (p === '/rest/api/3/issue' && method === 'POST') {
-      const fields = (body as { fields: { project: { key: string }; summary: string; priority?: { name: string } } })
+      const fields = (body as { fields: { project: { key: string }; summary: string; priority?: { id: string } } })
         .fields;
       if (fields.priority && options.priorityRejected) return json({ errors: { priority: 'no' } }, 400);
-      const issue = addIssue(fields.project.key, fields.summary, fields.priority?.name ?? null);
+      const sentName = priorities.find((priority) => priority.id === fields.priority?.id)?.name;
+      const issue = addIssue(fields.project.key, fields.summary, sentName ?? null);
       return json({ id: '1', key: issue.key }, 201);
     }
     if (p === '/rest/servicedeskapi/request' && method === 'POST') {
@@ -139,25 +175,28 @@ function jiraWithWrites(options: MockOptions = {}) {
         return noContent();
       }
       if (method === 'PUT') {
-        const sent = body as { update?: { labels: { add: string }[] }; fields?: Record<string, number[]> };
+        const sent = body as { update?: { labels: { add: string }[] }; fields?: Record<string, number[] | { id: string }> };
+        const priorityEdit = sent.fields?.priority as { id: string } | undefined;
+        if (priorityEdit) {
+          if (options.priorityEditRejected) return json({ errors: { priority: 'no' } }, 400);
+          const name = priorities.find((priority) => priority.id === priorityEdit.id)?.name;
+          if (name === undefined) return json({ errors: { priority: 'unknown' } }, 400);
+          issue.priority = name;
+          return noContent();
+        }
+        if (sent.update?.labels && options.labelsStatus !== undefined) return json({ errors: { labels: 'no' } }, options.labelsStatus);
+        if (sent.fields?.[ORG_FIELD] && options.organizationsStatus !== undefined) {
+          return json({ errors: { [ORG_FIELD]: 'no' } }, options.organizationsStatus);
+        }
         issue.labels.push(...(sent.update?.labels.map((l) => l.add) ?? []));
-        if (sent.fields?.[ORG_FIELD]) issue.orgIds = sent.fields[ORG_FIELD].map(String);
+        if (sent.fields?.[ORG_FIELD]) issue.orgIds = (sent.fields[ORG_FIELD] as number[]).map(String);
         return noContent();
       }
-      const project = projects.find((x) => x.key === issue.projectKey);
-      return json({
-        key: issue.key,
-        fields: {
-          summary: issue.summary,
-          priority: issue.priority ? { name: issue.priority } : null,
-          project: { ...issueSeedEvidence.fields.project, key: issue.projectKey, projectTypeKey: project?.projectTypeKey },
-          issuelinks: [],
-          status: { name: 'Open', statusCategory: { key: 'new' } },
-          reporter: issueSeedEvidence.fields.reporter,
-          created: issue.created,
-          [ORG_FIELD]: issue.orgIds.map((id) => ({ id, name: orgs.get(id) ?? '' })),
-        },
-      });
+      return json(issueBodyOf(issue));
+    }
+    if (p === '/rest/api/3/issue/bulkfetch' && method === 'POST') {
+      const keys = (body as { issueIdsOrKeys: string[] }).issueIdsOrKeys;
+      return json({ issues: keys.flatMap((key) => (issues.has(key) ? [issueBodyOf(issues.get(key)!)] : [])), issueErrors: [] });
     }
     const propertyMatch = /^\/rest\/api\/3\/issue\/([A-Z0-9_]+-\d+)\/properties\/churnshield-seed$/.exec(p);
     if (propertyMatch && method === 'GET') {
@@ -276,21 +315,23 @@ describe('live DemoDataPort runs as the current user (AC-51)', () => {
   it('uses asUser for every call and never asApp', async () => {
     const { live } = makeLive();
     await live.isSiteAdmin();
+    await live.canBrowseProject('ENG');
     await live.listCreatableProjects();
     await live.findRequestType(SERVICE_DESK_ID);
     await live.findBugIssueType('ENG');
-    await live.findPriority(['Low']);
+    await live.findPriority(['Low'], ['4', '5']);
     const key = await seedRequest(live);
     const org = await live.createOrganization('Acme Analytics [demo]', SERVICE_DESK_ID);
     await live.findOrganizationByName('Acme Analytics [demo]');
-    await live.setSeedMarkers(key, { seedId: 's1', itemId: 'L1', organizationId: org.id });
-    await live.addPublicComment(key, 'Thanks, we are investigating.');
+    await live.setSeedMarkers(key, { seedId: 's1', itemId: 'U1', organizationId: org.id });
     await live.moveToWaitingForCustomer(key);
     await live.readSeedEvidence(key);
     await live.findBySeedLabel();
     await live.findBySummary('SUP', 'Seeded request', 0);
+    await live.findBySummary('SUP', 'Seeded request', 0, 'any');
     await live.countOrganizationUsers(org.id);
     await live.deleteOrganization(org.id);
+    await live.setPriority(key, '4');
     await live.deleteIssue(key);
     expect(hoisted.requestJira.mock.calls.length).toBeGreaterThan(10);
     expect(vi.mocked(api.asUser)).toHaveBeenCalledTimes(hoisted.requestJira.mock.calls.length);
@@ -311,6 +352,44 @@ describe('reads', () => {
     );
     const live = new LiveDemoData({ store: new MemoryStore(), clock: () => 0 });
     expect(await live.isSiteAdmin()).toBe(false);
+  });
+
+  it('AC-82: canBrowseProject asks for BROWSE_PROJECTS on the project and is true when it is held', async () => {
+    const { live, calls } = makeLive();
+    expect(await live.canBrowseProject('ENG')).toBe(true);
+    expect(calls[0].path).toBe('/rest/api/3/mypermissions?projectKey=ENG&permissions=BROWSE_PROJECTS');
+  });
+
+  it('AC-82: canBrowseProject is false when the permission is not held', async () => {
+    hoisted.requestJira.mockResolvedValue(
+      json({ permissions: { BROWSE_PROJECTS: { key: 'BROWSE_PROJECTS', havePermission: false } } }),
+    );
+    const live = new LiveDemoData({ store: new MemoryStore(), clock: () => 0 });
+    expect(await live.canBrowseProject('ENG')).toBe(false);
+  });
+
+  it('AC-82: canBrowseProject is false for a project that answers 404 or 403 and for a body without the permission', async () => {
+    const { live } = makeLive();
+    expect(await live.canBrowseProject('GONE')).toBe(false);
+    hoisted.requestJira.mockResolvedValueOnce(json({}, 403));
+    expect(await live.canBrowseProject('ENG')).toBe(false);
+    hoisted.requestJira.mockResolvedValueOnce(json({ permissions: {} }));
+    expect(await live.canBrowseProject('ENG')).toBe(false);
+  });
+
+  it('AC-82: canBrowseProject does not read a server error or a rate limit as "cannot see"', async () => {
+    const { live } = makeLive();
+    hoisted.requestJira.mockResolvedValueOnce(json({}, 500));
+    await expect(live.canBrowseProject('ENG')).rejects.toBeInstanceOf(TransientApiError);
+    hoisted.requestJira.mockResolvedValueOnce(json({}, 400));
+    await expect(live.canBrowseProject('ENG')).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('AC-82: the consent error from the permission read passes through canBrowseProject unchanged', async () => {
+    const consent = Object.assign(new Error('consent'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+    hoisted.requestJira.mockRejectedValueOnce(consent);
+    const live = new LiveDemoData({ store: new MemoryStore(), clock: () => 0 });
+    await expect(live.canBrowseProject('ENG')).rejects.toBe(consent);
   });
 
   it('listCreatableProjects asks for projects the user can create in and sorts by name', async () => {
@@ -342,10 +421,43 @@ describe('reads', () => {
     expect(await makeLive().live.findBugIssueType('NOPE')).toBeNull();
   });
 
-  it('findPriority tries the names in order, case-insensitively, and returns the site spelling', async () => {
-    const { live } = makeLive({ priorities: ['Highest', 'LOWEST', 'Medium'] });
-    expect(await live.findPriority(['Low', 'Lowest', 'Minor'])).toBe('LOWEST');
-    expect(await live.findPriority(['Low', 'Minor'])).toBeNull();
+  const site = (...pairs: [string, string][]) => pairs.map(([id, name]) => ({ id, name }));
+
+  it('findPriority tries the names in order, case-insensitively, and returns the site spelling and id', async () => {
+    const { live } = makeLive({ priorities: site(['1', 'Highest'], ['5', 'LOWEST'], ['3', 'Medium']) });
+    expect(await live.findPriority(['Low', 'Lowest', 'Minor'], [])).toEqual({ id: '5', name: 'LOWEST' });
+    expect(await live.findPriority(['Low', 'Minor'], [])).toBeNull();
+  });
+
+  it('AC-73: findPriority falls back to the first listed id the site has when no name matches', async () => {
+    const renamed = makeLive({
+      priorities: site(['1', 'Höchste'], ['2', 'Hoch'], ['3', 'Mittel'], ['4', 'Niedrig'], ['5', 'Niedrigste']),
+    });
+    expect(await renamed.live.findPriority(['Low', 'Lowest', 'Minor', 'Trivial'], ['4', '5'])).toEqual({
+      id: '4',
+      name: 'Niedrig',
+    });
+    const onlyFive = makeLive({ priorities: site(['1', 'Höchste'], ['2', 'Hoch'], ['3', 'Mittel'], ['5', 'Niedrigste']) });
+    expect(await onlyFive.live.findPriority(['Low', 'Lowest', 'Minor', 'Trivial'], ['4', '5'])).toEqual({
+      id: '5',
+      name: 'Niedrigste',
+    });
+  });
+
+  it('AC-73: findPriority prefers a name match over a fallback id, and returns null when neither exists', async () => {
+    const named = makeLive({ priorities: site(['1', 'Höchste'], ['4', 'Mittel'], ['7', 'Minor']) });
+    expect(await named.live.findPriority(['Low', 'Lowest', 'Minor', 'Trivial'], ['4', '5'])).toEqual({
+      id: '7',
+      name: 'Minor',
+    });
+    const neither = makeLive({ priorities: site(['1', 'Höchste'], ['2', 'Hoch'], ['3', 'Mittel']) });
+    expect(await neither.live.findPriority(['Low', 'Lowest', 'Minor', 'Trivial'], ['4', '5'])).toBeNull();
+  });
+
+  it('findPriority skips site entries without an id or a name instead of failing', async () => {
+    hoisted.requestJira.mockResolvedValue(json([{ name: 'Low' }, { id: '4' }, null, { id: '5', name: 'Lowest' }]));
+    const live = new LiveDemoData({ store: new MemoryStore(), clock: () => 0 });
+    expect(await live.findPriority(['Low'], ['4', '5'])).toEqual({ id: '5', name: 'Lowest' });
   });
 
   it('findOrganizationByName reads every page and matches the exact name', async () => {
@@ -361,17 +473,35 @@ describe('reads', () => {
     });
     expect(await live.findOrganizationByName('Missing')).toBeUndefined();
   });
+
+  it('listOrganizations reads every page and returns each organization with an id and a name', async () => {
+    const { live } = makeLive({
+      organizationPages: [
+        [{ id: '1', name: 'Other' }, { id: '2', name: 'Acme Analytics [demo] 2' }],
+        [{ id: '3', name: 'Acme Analytics [demo]' }],
+      ],
+    });
+    expect(await live.listOrganizations()).toEqual([
+      { id: '1', name: 'Other' },
+      { id: '2', name: 'Acme Analytics [demo] 2' },
+      { id: '3', name: 'Acme Analytics [demo]' },
+    ]);
+  });
 });
 
 describe('writes', () => {
-  it('createBug sends the priority, and no priority when the name is null', async () => {
-    const { live, issues } = makeLive();
+  it('AC-73: createBug sends the priority as { id } and no priority when it is null', async () => {
+    const { live, issues, calls } = makeLive();
     const withPriority = await live.createBug({
-      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: 'Low',
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priority: { id: '4', name: 'Low' },
     });
+    const sent = calls[0].body as { fields: { priority?: unknown } };
+    expect(sent.fields.priority).toEqual({ id: '4' });
     const without = await live.createBug({
-      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: null,
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priority: null,
     });
+    const sentWithout = calls[calls.length - 1].body as { fields: Record<string, unknown> };
+    expect('priority' in sentWithout.fields).toBe(false);
     expect(issues.get(withPriority)?.priority).toBe('Low');
     expect(issues.get(without)?.priority).toBeNull();
   });
@@ -379,7 +509,7 @@ describe('writes', () => {
   it('createBug sends the description as an Atlassian document', async () => {
     const { live, calls } = makeLive();
     await live.createBug({
-      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'Hello', priorityName: null,
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'Hello', priority: null,
     });
     const sent = calls[0].body as { fields: { description: { type: string; content: unknown[] } } };
     expect(sent.fields.description.type).toBe('doc');
@@ -388,9 +518,29 @@ describe('writes', () => {
   it('createBug creates the bug without a priority when the project rejects the field', async () => {
     const { live, issues } = makeLive({ priorityRejected: true });
     const key = await live.createBug({
-      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priorityName: 'Low',
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priority: { id: '4', name: 'Low' },
     });
     expect(issues.get(key)?.priority).toBeNull();
+  });
+
+  it('setPriority sends PUT /issue/{key} with fields.priority.id and nothing else', async () => {
+    const { live, calls, issues } = makeLive();
+    const key = await live.createBug({
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priority: { id: '2', name: 'High' },
+    });
+    await live.setPriority(key, '4');
+    const edit = calls.find((c) => c.method === 'PUT' && c.path === `/rest/api/3/issue/${key}`);
+    expect(edit?.body).toEqual({ fields: { priority: { id: '4' } } });
+    expect(issues.get(key)?.priority).toBe('Low');
+  });
+
+  it('setPriority throws ApiError when the project rejects the edit, and NotVisibleError for an unknown key', async () => {
+    const { live } = makeLive({ priorityEditRejected: true });
+    const key = await live.createBug({
+      projectKey: 'ENG', issueTypeId: '10001', summary: 'Bug', description: 'text', priority: { id: '2', name: 'High' },
+    });
+    await expect(live.setPriority(key, '4')).rejects.toBeInstanceOf(ApiError);
+    await expect(live.setPriority('ENG-9999', '4')).rejects.toBeInstanceOf(NotVisibleError);
   });
 
   it('createRequest posts the summary and description as request field values', async () => {
@@ -407,12 +557,108 @@ describe('writes', () => {
   it('setSeedMarkers adds both labels, the seed property and the numeric organization id', async () => {
     const { live, issues } = makeLive();
     const key = await seedRequest(live);
-    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'L1', organizationId: '7' });
+    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' });
     const issue = issues.get(key);
-    expect(issue?.labels).toEqual(['churnshield-demo', 'churnshield-demo-L1']);
-    expect(issue?.property).toEqual({ seedId: 'seed-1', itemId: 'L1' });
+    expect(issue?.labels).toEqual(['churnshield-demo', 'churnshield-demo-U1']);
+    expect(issue?.property).toEqual({ seedId: 'seed-1', itemId: 'U1' });
     expect(issue?.orgIds).toEqual(['7']);
   });
+
+  it('setSeedMarkers writes the property, then the labels, then the Organizations field (AC-75)', async () => {
+    const { live, calls } = makeLive();
+    const key = await seedRequest(live);
+    calls.length = 0;
+    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' });
+    const writes = calls.filter((c) => c.method === 'PUT').map((c) => c.path);
+    expect(writes).toEqual([
+      `/rest/api/3/issue/${key}/properties/churnshield-seed`,
+      `/rest/api/3/issue/${key}`,
+      `/rest/api/3/issue/${key}`,
+    ]);
+    const bodies = calls.filter((c) => c.method === 'PUT').map((c) => c.body as Record<string, unknown>);
+    expect(Object.keys(bodies[0])).toEqual(['seedId', 'itemId']);
+    expect(Object.keys(bodies[1])).toEqual(['update']);
+    expect(Object.keys(bodies[2])).toEqual(['fields']);
+  });
+
+  it('a 400 on labels throws MarkersRejectedError after the property is set, and the Organizations field is not written (AC-75)', async () => {
+    const { live, calls, issues } = makeLive({ labelsStatus: 400 });
+    const key = await seedRequest(live);
+    calls.length = 0;
+    const error = await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MarkersRejectedError);
+    expect(issues.get(key)?.property).toEqual({ seedId: 'seed-1', itemId: 'U1' });
+    expect(issues.get(key)?.labels).toEqual([]);
+    expect(issues.get(key)?.orgIds).toEqual([]);
+    expect(calls.some((c) => c.path === '/rest/api/3/field')).toBe(false);
+  });
+
+  it('a 400 on the Organizations field throws MarkersRejectedError after property and labels are set (AC-75)', async () => {
+    const { live, issues } = makeLive({ organizationsStatus: 400 });
+    const key = await seedRequest(live);
+    const error = await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MarkersRejectedError);
+    expect(issues.get(key)?.property).toEqual({ seedId: 'seed-1', itemId: 'U1' });
+    expect(issues.get(key)?.labels).toEqual(['churnshield-demo', 'churnshield-demo-U1']);
+    expect(issues.get(key)?.orgIds).toEqual([]);
+  });
+
+  it('a 400 on the Organizations field is not asked for when the item has no organization', async () => {
+    const { live } = makeLive({ organizationsStatus: 400 });
+    const key = await seedRequest(live);
+    await expect(live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U4' })).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['labels', { labelsStatus: 500 }, TransientApiError],
+    ['labels', { labelsStatus: 403 }, NotVisibleError],
+    ['labels', { labelsStatus: 422 }, ApiError],
+    ['the Organizations field', { organizationsStatus: 500 }, TransientApiError],
+    ['the Organizations field', { organizationsStatus: 404 }, NotVisibleError],
+    ['the Organizations field', { organizationsStatus: 409 }, ApiError],
+  ] as const)('a non-400 failure on %s keeps its mapping and is not a rejection', async (_name, options, expected) => {
+    const { live } = makeLive(options);
+    const key = await seedRequest(live);
+    const error = await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(expected);
+    expect(error).not.toBeInstanceOf(MarkersRejectedError);
+  });
+
+  it('a 400 on the property itself is an ApiError, not a marker rejection, and no label is written', async () => {
+    const { live, issues } = makeLive();
+    const key = await seedRequest(live);
+    const original = hoisted.requestJira.getMockImplementation();
+    hoisted.requestJira.mockImplementation(async (path: Route, init?: Init) =>
+      path.value.includes('/properties/') && init?.method === 'PUT' ? json({}, 400) : (original as (p: Route, i?: Init) => Promise<Response>)(path, init),
+    );
+    const error = await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).not.toBeInstanceOf(MarkersRejectedError);
+    expect(issues.get(key)?.labels).toEqual([]);
+  });
+
+  it.each(['property', 'labels', 'organizations'] as const)(
+    'the consent error from the %s write passes through unchanged',
+    async (which) => {
+      const { live } = makeLive();
+      const key = await seedRequest(live);
+      const consent = Object.assign(new Error('consent'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+      const original = hoisted.requestJira.getMockImplementation() as (p: Route, i?: Init) => Promise<Response>;
+      hoisted.requestJira.mockImplementation(async (path: Route, init?: Init) => {
+        const isProperty = path.value.includes('/properties/');
+        const body = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        const hit =
+          init?.method === 'PUT' &&
+          ((which === 'property' && isProperty) ||
+            (which === 'labels' && 'update' in body) ||
+            (which === 'organizations' && 'fields' in body));
+        if (hit) throw consent;
+        return original(path, init);
+      });
+      const error = await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1', organizationId: '7' }).catch((e: unknown) => e);
+      expect(error).toBe(consent);
+    },
+  );
 
   it('setSeedMarkers leaves the Organizations field alone when no organization is given', async () => {
     const { live, calls } = makeLive();
@@ -437,14 +683,6 @@ describe('writes', () => {
     );
   });
 
-  it('addPublicComment posts a public comment and maps an unknown request to NotVisibleError', async () => {
-    const { live, calls } = makeLive();
-    const key = await seedRequest(live);
-    await live.addPublicComment(key, 'Thanks, we are investigating.');
-    expect(calls.at(-1)?.body).toEqual({ body: 'Thanks, we are investigating.', public: true });
-    await expect(live.addPublicComment('SUP-9999', 'x')).rejects.toBeInstanceOf(NotVisibleError);
-  });
-
   it('moveToWaitingForCustomer returns false and posts nothing when the transition is absent', async () => {
     const { live, calls } = makeLive();
     const key = await seedRequest(live);
@@ -464,7 +702,7 @@ describe('writes', () => {
   it('maps a rejected write to ApiError with the status', async () => {
     hoisted.requestJira.mockResolvedValue(json({ message: 'jane@example.com' }, 400));
     const live = new LiveDemoData({ store: new MemoryStore(), clock: () => 0 });
-    const error = await live.addPublicComment('SUP-1', 'x').catch((e: unknown) => e);
+    const error = await live.createOrganization('Acme [demo]', '1').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).message).not.toContain('jane');
   });
@@ -474,10 +712,10 @@ describe('read-back and deletion', () => {
   it('readSeedEvidence reads the issue fields and the seed property', async () => {
     const { live, calls } = makeLive();
     const key = await seedRequest(live);
-    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'L1' });
+    await live.setSeedMarkers(key, { seedId: 'seed-1', itemId: 'U1' });
     calls.length = 0;
     expect(await live.readSeedEvidence(key)).toEqual({
-      property: { seedId: 'seed-1', itemId: 'L1' },
+      property: { seedId: 'seed-1', itemId: 'U1' },
       reporterAccountId: 'fixture-account-1',
       created: '2026-12-15T10:00:00.000Z',
       projectKey: 'SUP',
@@ -501,8 +739,8 @@ describe('read-back and deletion', () => {
     const a = await seedRequest(live, 'A');
     const b = await seedRequest(live, 'B');
     await seedRequest(live, 'Unmarked');
-    await live.setSeedMarkers(a, { seedId: 's', itemId: 'L1' });
-    await live.setSeedMarkers(b, { seedId: 's', itemId: 'L2' });
+    await live.setSeedMarkers(a, { seedId: 's', itemId: 'U1' });
+    await live.setSeedMarkers(b, { seedId: 's', itemId: 'U2' });
     calls.length = 0;
     expect(await live.findBySeedLabel()).toEqual([a, b]);
     const searches = calls.filter((c) => c.path === '/rest/api/3/search/jql');
@@ -521,6 +759,19 @@ describe('read-back and deletion', () => {
       'project = "SUP" AND reporter = currentUser() AND summary ~ "\\"Exact summary\\"" AND created >= "2026-12-14"',
     );
     expect(await live.findBySummary('SUP', 'Exact summary', Date.UTC(2026, 11, 15, 10, 1))).toEqual([]);
+  });
+
+  it('AC-83: findBySummary with reporter any drops the reporter clause and keeps the other checks', async () => {
+    const { live, calls } = makeLive();
+    const key = await seedRequest(live, 'Exact summary');
+    await seedRequest(live, 'Exact summary and more');
+    calls.length = 0;
+    const since = Date.UTC(2026, 11, 15, 9, 59);
+    expect(await live.findBySummary('SUP', 'Exact summary', since, 'any')).toEqual([key]);
+    expect((calls[0].body as { jql: string }).jql).toBe(
+      'project = "SUP" AND summary ~ "\\"Exact summary\\"" AND created >= "2026-12-14"',
+    );
+    expect(await live.findBySummary('SUP', 'Exact summary', Date.UTC(2026, 11, 15, 10, 1), 'any')).toEqual([]);
   });
 
   it('findBySummary quotes a summary containing a double quote or a backslash', async () => {

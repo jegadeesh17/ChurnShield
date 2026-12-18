@@ -1,5 +1,11 @@
 import { route } from '@forge/api';
-import { ApiError, NotVisibleError, TransientApiError } from '../../ports/errors';
+import {
+  ApiError,
+  MarkersRejectedError,
+  NotVisibleError,
+  TransientApiError,
+  rethrowIfNeedsAuthentication,
+} from '../../ports/errors';
 import type {
   CreatableProject,
   CreateBugInput,
@@ -7,6 +13,7 @@ import type {
   DemoDataPort,
   IssueTypeRef,
   OrganizationRef,
+  PriorityRef,
   SeedEvidence,
   SeedMarkers,
 } from '../../ports/demo-data';
@@ -37,7 +44,8 @@ async function readJson(response: { json(): Promise<unknown> }): Promise<JsonObj
   try {
     const body: unknown = await response.json();
     return Array.isArray(body) ? body : asObject(body);
-  } catch {
+  } catch (error) {
+    rethrowIfNeedsAuthentication(error);
     throw new TransientApiError('unreadable response');
   }
 }
@@ -63,6 +71,17 @@ const put = (body: unknown) => ({
   headers: JSON_HEADERS,
   body: JSON.stringify(body),
 });
+
+/** Runs a marker write; a 400 means the screens reject it, which callers treat differently from other failures. */
+async function rejectedAsMarkers(write: () => Promise<unknown>): Promise<void> {
+  try {
+    await write();
+  } catch (error) {
+    rethrowIfNeedsAuthentication(error);
+    if (error instanceof ApiError && error.status === 400) throw new MarkersRejectedError();
+    throw error;
+  }
+}
 
 /** A JQL string literal: backslashes and double quotes escaped, control characters turned into spaces. */
 export function jqlString(value: string): string {
@@ -115,6 +134,21 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     const response = await request(route`/rest/api/3/mypermissions?permissions=${'ADMINISTER'}`);
     const permissions = asObject((await readObject(response)).permissions);
     return asObject(permissions.ADMINISTER).havePermission === true;
+  }
+
+  async canBrowseProject(projectKey: string): Promise<boolean> {
+    try {
+      const response = await request(
+        route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=${'BROWSE_PROJECTS'}`,
+      );
+      const permissions = asObject((await readObject(response)).permissions);
+      return asObject(permissions.BROWSE_PROJECTS).havePermission === true;
+    } catch (error) {
+      rethrowIfNeedsAuthentication(error);
+      // The request layer reports 403 and 404 alike: the project is hidden or gone. Any other failure is not an answer.
+      if (error instanceof NotVisibleError) return false;
+      throw error;
+    }
   }
 
   async listCreatableProjects(): Promise<CreatableProject[]> {
@@ -185,16 +219,28 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     }
   }
 
-  async findPriority(names: readonly string[]): Promise<string | null> {
+  async findPriority(names: readonly string[], fallbackIds: readonly string[]): Promise<PriorityRef | null> {
     const response = await request(route`/rest/api/3/priority`);
-    const siteNames = (await readJson(response) as unknown[])
-      .map((p) => asString(asObject(p).name))
-      .filter((n): n is string => n !== null);
+    const site: PriorityRef[] = [];
+    for (const entry of (await readJson(response)) as unknown[]) {
+      const priority = asObject(entry);
+      const id = asId(priority.id);
+      const name = asString(priority.name);
+      if (id !== null && name !== null) site.push({ id, name });
+    }
     for (const wanted of names) {
-      const found = siteNames.find((n) => n.toLowerCase() === wanted.toLowerCase());
+      const found = site.find((p) => p.name.toLowerCase() === wanted.toLowerCase());
+      if (found !== undefined) return found;
+    }
+    for (const id of fallbackIds) {
+      const found = site.find((p) => p.id === id);
       if (found !== undefined) return found;
     }
     return null;
+  }
+
+  async setPriority(key: string, priorityId: string): Promise<void> {
+    await request(route`/rest/api/3/issue/${key}`, put({ fields: { priority: { id: priorityId } } }));
   }
 
   async createBug(input: CreateBugInput): Promise<string> {
@@ -205,13 +251,13 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
       description: adf(input.description),
     };
     let response;
-    if (input.priorityName === null) {
+    if (input.priority === null) {
       response = await request(route`/rest/api/3/issue`, post({ fields }));
     } else {
       try {
         response = await request(
           route`/rest/api/3/issue`,
-          post({ fields: { ...fields, priority: { name: input.priorityName } } }),
+          post({ fields: { ...fields, priority: { id: input.priority.id } } }),
         );
       } catch (error) {
         // A project whose create screen has no Priority field rejects it; create the bug without one.
@@ -238,21 +284,26 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     return key;
   }
 
+  /**
+   * The property goes first because screens do not affect properties: whatever is rejected afterwards, removal can
+   * still prove the issue is ours. A 400 on labels or the Organizations field means the screens reject them.
+   */
   async setSeedMarkers(key: string, markers: SeedMarkers): Promise<void> {
-    await request(
-      route`/rest/api/3/issue/${key}`,
-      put({ update: { labels: [{ add: SEED_LABEL }, { add: `${SEED_LABEL}-${markers.itemId}` }] } }),
-    );
     await request(
       route`/rest/api/3/issue/${key}/properties/${SEED_PROPERTY}`,
       put({ seedId: markers.seedId, itemId: markers.itemId }),
     );
+    await rejectedAsMarkers(() =>
+      request(
+        route`/rest/api/3/issue/${key}`,
+        put({ update: { labels: [{ add: SEED_LABEL }, { add: `${SEED_LABEL}-${markers.itemId}` }] } }),
+      ),
+    );
     if (markers.organizationId === undefined) return;
     const orgFieldId = await this.getOrganizationsFieldId();
     if (orgFieldId === null) throw new ApiError(422, 'organizations field not found');
-    await request(
-      route`/rest/api/3/issue/${key}`,
-      put({ fields: { [orgFieldId]: [Number(markers.organizationId)] } }),
+    await rejectedAsMarkers(() =>
+      request(route`/rest/api/3/issue/${key}`, put({ fields: { [orgFieldId]: [Number(markers.organizationId)] } })),
     );
   }
 
@@ -275,6 +326,26 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     return undefined;
   }
 
+  async listOrganizations(): Promise<OrganizationRef[]> {
+    const found: OrganizationRef[] = [];
+    let start = 0;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const response = await request(
+        route`/rest/servicedeskapi/organization?start=${start}&limit=${ORGANIZATION_PAGE_SIZE}`,
+        { headers: JSON_HEADERS },
+      );
+      const body = await readObject(response);
+      const values = asArray(body.values).map(asObject);
+      for (const v of values) {
+        const id = asId(v.id);
+        if (id !== null && typeof v.name === 'string') found.push({ id, name: v.name });
+      }
+      if (body.isLastPage !== false || values.length === 0) break;
+      start += values.length;
+    }
+    return found;
+  }
+
   async createOrganization(name: string, serviceDeskId: string): Promise<OrganizationRef> {
     const response = await request(route`/rest/servicedeskapi/organization`, post({ name }));
     const id = asId((await readObject(response)).id);
@@ -284,10 +355,6 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
       post({ organizationId: Number(id) }),
     );
     return { id, name };
-  }
-
-  async addPublicComment(requestKey: string, body: string): Promise<void> {
-    await request(route`/rest/servicedeskapi/request/${requestKey}/comment`, post({ body, public: true }));
   }
 
   async moveToWaitingForCustomer(requestKey: string): Promise<boolean> {
@@ -335,10 +402,15 @@ export class LiveDemoData extends LiveJiraJsm implements DemoDataPort {
     return issues.map((i) => i.key);
   }
 
-  async findBySummary(projectKey: string, summary: string, createdSinceMs: number): Promise<string[]> {
+  async findBySummary(
+    projectKey: string,
+    summary: string,
+    createdSinceMs: number,
+    reporter: 'current-user' | 'any' = 'current-user',
+  ): Promise<string[]> {
     // The text search is fuzzy and the date bound is day-precise, so the exact checks are made on the results.
     const jql =
-      `project = ${jqlString(projectKey)} AND reporter = currentUser()` +
+      `project = ${jqlString(projectKey)}${reporter === 'current-user' ? ' AND reporter = currentUser()' : ''}` +
       ` AND summary ~ ${jqlString(`"${jqlEscape(summary)}"`)} AND created >= ${jqlString(dayBefore(createdSinceMs))}`;
     const issues = await searchIssues(jql, ['summary', 'created']);
     return issues

@@ -1,5 +1,5 @@
 import { LiveJiraJsm } from '../adapters/live/jira-jsm-live';
-import type { JiraJsmPort } from '../ports/jira-jsm';
+import { rethrowIfNeedsAuthentication, type JiraJsmPort } from '../ports/jira-jsm';
 import { createLinkService, type LinkOutput } from '../services/link-service';
 import { logEvent } from '../shared/log';
 import { messageFor } from '../shared/messages';
@@ -15,20 +15,22 @@ const liveDeps: LinkRequestsDeps = {
 };
 
 /**
- * Never throws: every failure becomes a fixed message and one log line without free text.
+ * Every failure becomes a fixed message and one log line without free text; only the platform consent error
+ * passes through (ADR-0024).
  * Rovo confirms this write action with the user before it runs; LinkService re-validates every key as the user.
  */
 export async function runLinkRequests(payload: unknown, deps: LinkRequestsDeps): Promise<LinkOutput> {
   try {
     const input = readActionInput(payload);
     if (input.bugKey === undefined || input.requestKeys === undefined) {
-      return { status: 'invalid-input', message: messageFor('invalid-input'), linked: [], rejected: [] };
+      return { status: 'invalid-input', message: messageFor('invalid-input'), linked: [], rejected: [], moved: [] };
     }
     const service = createLinkService({ port: deps.createPort() });
     return await service.link({ bugKey: input.bugKey, requestKeys: input.requestKeys });
-  } catch {
+  } catch (err) {
+    rethrowIfNeedsAuthentication(err);
     logEvent('action.error', { code: 'unexpected' });
-    return { status: 'error', message: messageFor('unexpected'), linked: [], rejected: [] };
+    return { status: 'error', message: messageFor('unexpected'), linked: [], rejected: [], moved: [] };
   }
 }
 

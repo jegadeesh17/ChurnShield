@@ -8,9 +8,11 @@ import {
   STATUS_FAILED_TEXT,
   STILL_WORKING_TEXT,
   defaultSelection,
+  selectNotices,
   toAdminViewModel,
   toStepNotice,
   type StepNotice,
+  type StepOperation,
 } from './admin-view-model';
 
 /** Upper bound on steps per click; a full load takes about ten. */
@@ -23,9 +25,10 @@ const App = () => {
   const [engineeringProjectKey, setEngineeringProjectKey] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [notice, setNotice] = useState<StepNotice | null>(null);
+  const [noticeOperation, setNoticeOperation] = useState<StepOperation | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
 
-  /** Reads the status; a failure is shown with a retry control and never replaces a step notice. */
+  /** Reads the status; a failure is shown with a retry control. After a failed step it replaces the step notice. */
   const fetchStatus = useCallback(async () => {
     try {
       const result = (await invoke('getSeedStatus')) as AdminResult<SeedStatusView>;
@@ -61,6 +64,7 @@ const App = () => {
     async (fn: 'seedStep' | 'removeStep', failureText: string, sendPicks: boolean) => {
       setBusy(true);
       setNotice(null);
+      setNoticeOperation(fn === 'seedStep' ? 'load' : 'remove');
       let failed = false;
       try {
         for (let i = 0; i < MAX_STEPS; i += 1) {
@@ -94,26 +98,34 @@ const App = () => {
   );
 
   const vm = toAdminViewModel({ status, busy, serviceDeskId, engineeringProjectKey });
+  // Jira shows the page title as the one page heading, so the body adds none (AC-84).
+  const shown = selectNotices({
+    step: notice,
+    statusError,
+    blockedText: vm.blockedText,
+    priorityWarningText: vm.priorityWarningText,
+    operation: noticeOperation,
+  });
 
   return (
     <Stack space="space.200">
-      <Text>Load a sample bug with linked and unlinked customer requests, then remove it when you are done.</Text>
-      {notice ? (
-        <SectionMessage appearance={notice.appearance} title={notice.title}>
-          <Text>{notice.text}</Text>
+      <Text>Load a sample bug and customer requests that describe the same problem, then remove them when you are done.</Text>
+      {shown.step ? (
+        <SectionMessage appearance={shown.step.appearance} title={shown.step.title}>
+          <Text>{shown.step.text}</Text>
         </SectionMessage>
       ) : null}
-      {statusError ? (
+      {shown.statusError ? (
         <SectionMessage appearance="error" title={NOTICE_TITLES.error}>
-          <Text>{statusError}</Text>
+          <Text>{shown.statusError}</Text>
           <Button isDisabled={busy} onClick={() => void readStatus()}>
             Try again
           </Button>
         </SectionMessage>
       ) : null}
-      {vm.blockedText ? (
-        <SectionMessage appearance="information">
-          <Text>{vm.blockedText}</Text>
+      {shown.blockedText ? (
+        <SectionMessage appearance="warning" title={NOTICE_TITLES.blocked}>
+          <Text>{shown.blockedText}</Text>
         </SectionMessage>
       ) : null}
       {status === null && busy ? <Spinner label="Reading demo data status" /> : null}
@@ -172,6 +184,11 @@ const App = () => {
           {vm.createdLines.map((line) => (
             <Text key={line}>{line}</Text>
           ))}
+          {shown.priorityWarningText ? (
+            <SectionMessage appearance="warning" title={NOTICE_TITLES.priorityWarning}>
+              <Text>{shown.priorityWarningText}</Text>
+            </SectionMessage>
+          ) : null}
           {vm.foundNotDeletedText ? <Text>{vm.foundNotDeletedText}</Text> : null}
         </>
       ) : null}

@@ -64,8 +64,13 @@ describe('seeder removeStep', () => {
     fake.links.push({ from: 'PLAT-500', to: 'ITS-500', type: 'Relates' });
     fake.organizations.set('900', { id: '900', name: 'Existing Customer', userCount: 3 });
     await loadAll(seeder);
-    expect(fake.issues.size).toBe(16);
-    expect(fake.links).toHaveLength(7);
+    expect(fake.issues.size).toBe(11);
+    expect(fake.links).toHaveLength(1);
+    // The seed links nothing; links the user made afterwards go with the requests.
+    const recorded = (await loadLedger(store)) as SeedLedger;
+    await fake.createRelatesLink(recorded.items.bug.key as string, recorded.items.U1.key as string);
+    await fake.createRelatesLink(recorded.items.bug.key as string, recorded.items.U2.key as string);
+    expect(fake.links).toHaveLength(3);
     const progress = await removeAll(seeder);
     expect(progress.message).toBe(SEED_REMOVED);
     expect(progress.status.state).toBe('none');
@@ -135,13 +140,13 @@ describe('seeder removeStep', () => {
     const { fake, store, seeder } = setup();
     await loadAll(seeder);
     const ledger = (await loadLedger(store)) as SeedLedger;
-    const key = ledger.items.L2.key as string;
+    const key = ledger.items.U2.key as string;
     fake.labels.delete(key);
     fake.seedProperties.delete(key);
-    await saveLedger(store, { ...ledger, items: { ...ledger.items, L2: { ...ledger.items.L2, state: 'created' } } });
+    await saveLedger(store, { ...ledger, items: { ...ledger.items, U2: { ...ledger.items.U2, state: 'created' } } });
     const progress = await removeAll(seeder);
     expect(progress.message).toBe(SEED_REMOVED);
-    const marked = fake.writeLog.findIndex((w) => w.method === 'setSeedMarkers' && w.key === key && w.itemId === 'L2');
+    const marked = fake.writeLog.findIndex((w) => w.method === 'setSeedMarkers' && w.key === key && w.itemId === 'U2');
     const removed = fake.writeLog.findIndex((w) => w.method === 'deleteIssue' && w.key === key);
     expect(marked).toBeGreaterThan(-1);
     expect(removed).toBeGreaterThan(marked);
@@ -151,19 +156,19 @@ describe('seeder removeStep', () => {
     const { fake, store, seeder } = setup();
     await loadAll(seeder);
     const ledger = (await loadLedger(store)) as SeedLedger;
-    const key = ledger.items.L2.key as string;
+    const key = ledger.items.U2.key as string;
     fake.labels.delete(key);
     fake.seedProperties.delete(key);
     const issue = fake.issues.get(key);
     if (issue) issue.reporterAccountId = 'someone-else';
-    await saveLedger(store, { ...ledger, items: { ...ledger.items, L2: { ...ledger.items.L2, state: 'created' } } });
+    await saveLedger(store, { ...ledger, items: { ...ledger.items, U2: { ...ledger.items.U2, state: 'created' } } });
     const writesBefore = fake.writeLog.length;
     const progress = await removeAll(seeder);
     expect(fake.issues.has(key)).toBe(true);
     expect(progress.status.foundNotDeleted).toEqual([key]);
     expect(fake.writeLog.slice(writesBefore).some((w) => w.method === 'setSeedMarkers' && w.key === key)).toBe(false);
   });
-  it.each([1, 2, 5, 8, 13, 14])(
+  it.each([1, 2, 5, 8, 9])(
     'resumes after an interruption following delete number %i without errors or foreign deletes (AC-37)',
     async (interruptAt) => {
       const { fake, seeder } = setup();

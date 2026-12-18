@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NEEDS_AUTHENTICATION_ERR } from '@forge/api/out/api/errors';
 import { InMemoryJiraJsm } from '../../src/adapters/fake/jira-jsm-fake';
 import { NotVisibleError, TransientApiError } from '../../src/ports/jira-jsm';
 import { hashAccount, loadLedger, saveLedger, type SeedLedger } from '../../src/services/seeder/ledger';
@@ -303,5 +304,24 @@ describe('seeder status target and startedByYou (ADR-0023)', () => {
       expect(json).not.toContain('loadedByHash');
       expect(json).not.toContain('seedId');
     }
+  });
+});
+
+describe('consent error (AC-66)', () => {
+  const consent = (): Error => Object.assign(new Error('needs authentication'), { name: NEEDS_AUTHENTICATION_ERR });
+
+  it('loadStep rejects with the same object instead of returning a refusal', async () => {
+    const { fake, seeder } = setup();
+    const err = consent();
+    fake.failNext('createOrganization', err);
+    await expect(loadAll(seeder)).rejects.toBe(err);
+  });
+
+  it('removeStep rejects with the same object instead of returning a refusal', async () => {
+    const { fake, seeder } = setup();
+    await loadAll(seeder);
+    const err = consent();
+    fake.failNext('readSeedEvidence', err);
+    await expect(removeAll(seeder)).rejects.toBe(err);
   });
 });

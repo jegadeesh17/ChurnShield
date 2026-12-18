@@ -1,5 +1,6 @@
 import {
   ApiError,
+  MarkersRejectedError,
   NotVisibleError,
   type BugView,
   type CandidateView,
@@ -16,6 +17,7 @@ import type {
   DemoDataPort,
   IssueTypeRef,
   OrganizationRef,
+  PriorityRef,
   SeedEvidence,
   SeedMarkers,
 } from '../../ports/demo-data';
@@ -38,6 +40,8 @@ export interface FakeIssue {
   statusName?: string;
   statusCategory?: StatusCategory;
   priorityName?: string | null;
+  /** Priority id as Jira returns it. When left out it is the id of the priority called `priorityName` in `priorities`, or null. */
+  priorityId?: string | null;
   reporterDisplayName?: string | null;
   reporterAccountId?: string | null;
   organizations?: Organization[];
@@ -59,11 +63,20 @@ export interface FakeData {
   links?: FakeLink[];
   /** Keys the current user cannot view. Everything else is visible. */
   invisibleKeys?: string[];
+  /** Keys the current user can view but whose SLA they cannot read. */
+  slaInvisibleKeys?: string[];
+  /** Project keys that make any request search naming them fail with a 400 (a portal-only desk). */
+  searchRejectedProjectKeys?: string[];
+  /** Keys that no longer exist as such because the request moved: old key to the key it has now. */
+  movedKeys?: Record<string, string>;
 }
 
 export type FakeWrite = { method: string; [field: string]: unknown };
 
-export type StoredIssue = Required<Omit<FakeIssue, 'description'>> & { description: string };
+export type StoredIssue = Required<Omit<FakeIssue, 'description' | 'priorityId'>> & {
+  description: string;
+  priorityId?: string | null;
+};
 
 export const FAKE_NOW_MS = Date.UTC(2026, 11, 15, 10, 0, 0);
 
@@ -72,7 +85,14 @@ const words = (text: string): string[] => text.toLowerCase().match(WORD) ?? [];
 
 export const FAKE_ACCOUNT_ID = 'fixture-account-1';
 export const DEMO_LABEL = 'churnshield-demo';
-const DEFAULT_PRIORITIES = ['Highest', 'High', 'Medium', 'Low', 'Lowest'];
+/** Jira's five system priorities with their real ids. */
+const DEFAULT_PRIORITIES: PriorityRef[] = [
+  { id: '1', name: 'Highest' },
+  { id: '2', name: 'High' },
+  { id: '3', name: 'Medium' },
+  { id: '4', name: 'Low' },
+  { id: '5', name: 'Lowest' },
+];
 export interface FakeOrganization extends OrganizationRef {
   userCount: number;
 }
@@ -83,6 +103,12 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   readonly issues = new Map<string, StoredIssue>();
   readonly links: FakeLink[] = [];
   readonly invisibleKeys = new Set<string>();
+  readonly slaInvisibleKeys = new Set<string>();
+  /** Project keys the current user holds no BROWSE_PROJECTS permission on, as after losing access. */
+  readonly invisibleProjectKeys = new Set<string>();
+  readonly searchRejectedProjectKeys = new Set<string>();
+  /** Old key to new key. Reading an old key returns the issue under its new key, as Jira's bulk read does. */
+  readonly movedKeys = new Map<string, string>();
   readonly writeLog: FakeWrite[] = [];
   /** Every port call as method or method:detail, in order. */
   readonly callLog: string[] = [];
@@ -91,7 +117,20 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   asAdmin = true;
   /** The current user's account ID, recorded as the reporter of created issues. */
   accountId = FAKE_ACCOUNT_ID;
-  priorities: string[] = [...DEFAULT_PRIORITIES];
+  /** The priorities the site has, with the ids it gives them. Rename or drop entries to model a translated or trimmed site. */
+  priorities: PriorityRef[] = DEFAULT_PRIORITIES.map((p) => ({ ...p }));
+  /** Priority of a bug created without one, or whose priority the site ignores. */
+  defaultPriorityName: string | null = null;
+  /** When true, createBug ignores the priority it is given, as a project without a Priority field does. */
+  ignorePriorityOnCreate = false;
+  /** When true, setPriority is rejected with a 400. */
+  rejectPriorityEdit = false;
+  /** When true, setSeedMarkers sets the property, then rejects labels, as a project whose screens lack labels does. */
+  rejectLabels = false;
+  /** When true, setSeedMarkers sets the property and labels, then rejects the Organizations field. */
+  rejectOrganizations = false;
+  /** Each setSeedMarkers write as `<key>:<property|labels|organizations>`, in the order it was attempted. */
+  readonly markerOrder: string[] = [];
   /** Service desk IDs that have no request type with only summary and description required. */
   readonly desksWithoutRequestType = new Set<string>();
   /** Request keys that have a Waiting for customer transition. */
@@ -109,6 +148,9 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     for (const i of data.issues) this.addIssue(i);
     for (const l of data.links ?? []) this.links.push({ ...l });
     for (const k of data.invisibleKeys ?? []) this.invisibleKeys.add(k);
+    for (const k of data.slaInvisibleKeys ?? []) this.slaInvisibleKeys.add(k);
+    for (const k of data.searchRejectedProjectKeys ?? []) this.searchRejectedProjectKeys.add(k);
+    for (const [from, to] of Object.entries(data.movedKeys ?? {})) this.movedKeys.set(from, to);
   }
 
   addIssue(i: FakeIssue): StoredIssue {
@@ -122,6 +164,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       statusName: i.statusName ?? 'Open',
       statusCategory: i.statusCategory ?? 'new',
       priorityName: i.priorityName ?? null,
+      priorityId: i.priorityId,
       reporterDisplayName: i.reporterDisplayName ?? null,
       reporterAccountId: i.reporterAccountId ?? null,
       organizations: i.organizations ?? [],
@@ -177,6 +220,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       key,
       summary: issue.summary,
       priorityName: issue.priorityName,
+      priorityId: issue.priorityId !== undefined ? issue.priorityId : this.standardPriorityId(issue.priorityName),
       projectType: this.projects.get(issue.projectKey)?.type ?? 'software',
       linkedIssueKeys: this.linkedKeys(key),
     };
@@ -185,9 +229,12 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   async getRequests(keys: readonly string[]): Promise<RequestView[]> {
     this.enter('getRequests');
     const out: RequestView[] = [];
-    for (const key of keys) {
+    const returned = new Set<string>();
+    for (const asked of new Set(keys)) {
+      const key = this.issues.has(asked) ? asked : (this.movedKeys.get(asked) ?? asked);
       const issue = this.issues.get(key);
-      if (!issue || !this.isVisible(key)) continue;
+      if (!issue || !this.isVisible(key) || returned.has(key)) continue;
+      returned.add(key);
       out.push({
         key,
         projectKey: issue.projectKey,
@@ -203,7 +250,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
   async getSla(requestKey: string): Promise<SlaSnapshot> {
     this.enter('getSla', requestKey);
     const issue = this.issues.get(requestKey);
-    if (!issue || !this.isVisible(requestKey)) throw new NotVisibleError();
+    if (!issue || !this.isVisible(requestKey) || this.slaInvisibleKeys.has(requestKey)) throw new NotVisibleError();
     return issue.sla;
   }
 
@@ -217,6 +264,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
 
   async searchRequests(q: RequestSearch): Promise<CandidateView[]> {
     this.enter('searchRequests');
+    if (q.projectKeys.some((k) => this.searchRejectedProjectKeys.has(k))) throw new ApiError(400, 'search rejected');
     const linked = new Set(this.linkedKeys(q.notLinkedTo));
     const cutoff = this.now() - q.createdWithinDays * 86_400_000;
     const matches = [...this.issues.values()].filter((i) => {
@@ -270,6 +318,10 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     this.enter('isSiteAdmin');
     return this.asAdmin;
   }
+  async canBrowseProject(projectKey: string): Promise<boolean> {
+    this.enter('canBrowseProject');
+    return this.projects.has(projectKey) && !this.invisibleProjectKeys.has(projectKey);
+  }
   async listCreatableProjects(): Promise<CreatableProject[]> {
     this.enter('listCreatableProjects');
     return [...this.projects.values()]
@@ -278,7 +330,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       .map((p) => ({ key: p.key, name: p.name }));
   }
   async findRequestType(serviceDeskId: string): Promise<string | null> {
-    this.enter('findRequestType');
+    this.enter('findRequestType', serviceDeskId);
     const desk = [...this.projects.values()].find(
       (p) => p.type === 'service_desk' && (p.serviceDeskId ?? p.key) === serviceDeskId,
     );
@@ -291,13 +343,36 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     if (!project || project.type === 'service_desk') return null;
     return { id: '10001', name: 'Bug' };
   }
-  async findPriority(names: readonly string[]): Promise<string | null> {
+  async findPriority(names: readonly string[], fallbackIds: readonly string[]): Promise<PriorityRef | null> {
     this.enter('findPriority');
     for (const name of names) {
-      const found = this.priorities.find((p) => p.toLowerCase() === name.toLowerCase());
-      if (found) return found;
+      const found = this.priorities.find((p) => p.name.toLowerCase() === name.toLowerCase());
+      if (found) return { ...found };
+    }
+    for (const id of fallbackIds) {
+      const found = this.priorities.find((p) => p.id === id);
+      if (found) return { ...found };
     }
     return null;
+  }
+  private standardPriorityId(name: string | null): string | null {
+    if (name === null) return null;
+    return this.priorities.find((p) => p.name.toLowerCase() === name.toLowerCase())?.id ?? null;
+  }
+  async setPriority(key: string, priorityId: string): Promise<void> {
+    this.enter('setPriority');
+    const issue = this.issues.get(key);
+    if (!issue || !this.isVisible(key)) throw new NotVisibleError();
+    const found = this.priorities.find((p) => p.id === priorityId);
+    if (this.rejectPriorityEdit || found === undefined) throw new ApiError(400);
+    issue.priorityName = found.name;
+    issue.priorityId = priorityId;
+    this.writeLog.push({ method: 'setPriority', key, priorityId });
+  }
+  /** The name of the priority sent on create; a project drops an id the site does not have, so the default applies. */
+  private createdPriorityName(priority: PriorityRef | null): string | null {
+    const found = priority === null ? undefined : this.priorities.find((p) => p.id === priority.id);
+    return found?.name ?? this.defaultPriorityName;
   }
   async createBug(input: CreateBugInput): Promise<string> {
     this.enter('createBug');
@@ -309,7 +384,7 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       projectKey: project.key,
       summary: input.summary,
       description: input.description,
-      priorityName: input.priorityName,
+      priorityName: this.ignorePriorityOnCreate ? this.defaultPriorityName : this.createdPriorityName(input.priority),
     });
     this.writeLog.push({ method: 'createBug', key });
     return key;
@@ -334,16 +409,22 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     this.enter('setSeedMarkers');
     const issue = this.issues.get(key);
     if (!issue || !this.isVisible(key)) throw new NotVisibleError();
-    if (markers.organizationId !== undefined) {
-      const org = this.organizations.get(markers.organizationId);
-      if (!org) throw new ApiError(400);
-      issue.organizations = [{ id: org.id, name: org.name }];
-    }
+    // Same order as the live adapter: the property first, because screens do not affect properties.
+    this.markerOrder.push(`${key}:property`);
+    this.seedProperties.set(key, { seedId: markers.seedId, itemId: markers.itemId });
+    this.markerOrder.push(`${key}:labels`);
+    if (this.rejectLabels) throw new MarkersRejectedError();
     const labels = this.labels.get(key) ?? new Set<string>();
     labels.add(DEMO_LABEL);
     labels.add(`${DEMO_LABEL}-${markers.itemId}`);
     this.labels.set(key, labels);
-    this.seedProperties.set(key, { seedId: markers.seedId, itemId: markers.itemId });
+    if (markers.organizationId !== undefined) {
+      this.markerOrder.push(`${key}:organizations`);
+      if (this.rejectOrganizations) throw new MarkersRejectedError();
+      const org = this.organizations.get(markers.organizationId);
+      if (!org) throw new ApiError(400);
+      issue.organizations = [{ id: org.id, name: org.name }];
+    }
     this.writeLog.push({ method: 'setSeedMarkers', key, itemId: markers.itemId });
   }
   async readSeedEvidence(key: string): Promise<SeedEvidence> {
@@ -365,14 +446,19 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
       .map(([key]) => key)
       .sort();
   }
-  async findBySummary(projectKey: string, summary: string, createdSinceMs: number): Promise<string[]> {
+  async findBySummary(
+    projectKey: string,
+    summary: string,
+    createdSinceMs: number,
+    reporter: 'current-user' | 'any' = 'current-user',
+  ): Promise<string[]> {
     this.enter('findBySummary');
     return [...this.issues.values()]
       .filter(
         (i) =>
           i.projectKey === projectKey &&
           i.summary === summary &&
-          i.reporterAccountId === this.accountId &&
+          (reporter === 'any' || i.reporterAccountId === this.accountId) &&
           Date.parse(i.created) >= createdSinceMs &&
           this.isVisible(i.key),
       )
@@ -383,6 +469,10 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     this.enter('findOrganizationByName');
     const org = [...this.organizations.values()].find((o) => o.name === name);
     return org ? { id: org.id, name: org.name } : undefined;
+  }
+  async listOrganizations(): Promise<OrganizationRef[]> {
+    this.enter('listOrganizations');
+    return [...this.organizations.values()].map((o) => ({ id: o.id, name: o.name }));
   }
   async createOrganization(name: string, serviceDeskId: string): Promise<OrganizationRef> {
     this.enter('createOrganization');
@@ -403,12 +493,6 @@ export class InMemoryJiraJsm implements JiraJsmPort, DemoDataPort {
     this.enter('deleteOrganization');
     if (!this.organizations.delete(organizationId)) throw new NotVisibleError();
     this.writeLog.push({ method: 'deleteOrganization', id: organizationId });
-  }
-  async addPublicComment(requestKey: string, body: string): Promise<void> {
-    this.enter('addPublicComment');
-    if (!this.isVisible(requestKey)) throw new NotVisibleError();
-    this.comments.push({ key: requestKey, body });
-    this.writeLog.push({ method: 'addPublicComment', key: requestKey });
   }
   async moveToWaitingForCustomer(requestKey: string): Promise<boolean> {
     this.enter('moveToWaitingForCustomer');

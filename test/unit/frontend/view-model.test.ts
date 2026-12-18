@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { computeImpact, type ImpactRequest } from '../../../src/domain/impact';
 import type { PanelResult } from '../../../src/services/impact-service';
 import {
+  canFindMatches,
+  emptyDetailText,
   findMatchesPrompt,
   formatDuration,
   formatEvaluatedAt,
@@ -22,11 +24,16 @@ const req = (key: string, extra: Partial<ImpactRequest> = {}): ImpactRequest => 
   ...extra,
 });
 
-const ok = (requests: ImpactRequest[], priority: string | null = 'Low', truncated = false): PanelResult => ({
+const ok = (
+  requests: ImpactRequest[],
+  priority: string | null = 'Low',
+  truncated = false,
+  priorityId: string | null = null,
+): PanelResult => ({
   state: 'ok',
   bugKey: 'ENG-1',
   priorityName: priority,
-  impact: computeImpact({ evaluatedAtMs: NOW, bugPriorityName: priority, requests }),
+  impact: computeImpact({ evaluatedAtMs: NOW, bugPriorityName: priority, bugPriorityId: priorityId, requests }),
   evaluatedAt: new Date(NOW).toISOString(),
   truncated,
 });
@@ -86,6 +93,10 @@ describe('panel view model', () => {
     const flagged = okView(ok(many, 'Low'));
     expect(flagged.showMismatch).toBe(true);
     expect(flagged.mismatchText).toBe('Priority mismatch');
+    expect(flagged.mismatchLine).toBe('Jira priority Low suggests Low impact; customer impact is Critical.'); // AC-65
+    expect(flagged.whyText).toBe(
+      'Why Critical: 4 open requests\u00a0\u00d7\u00a01 + 4 organizations\u00a0\u00d7\u00a02 = 12 (Critical is 12 or more).', // AC-62
+    );
     const clear = okView(ok(many, 'Critical'));
     expect(clear.showMismatch).toBe(false);
     expect(clear.mismatchText).toBeNull();
@@ -96,6 +107,22 @@ describe('panel view model', () => {
     expect(v.priorityNote).toBe("Priority 'Urgent' is not recognised, so no mismatch check was made.");
     expect(v.showMismatch).toBe(false);
     expect(v.impactLevel).toBe('Low');
+  });
+
+  it('warns about a mismatch for a translated priority recognised by its system id, with no note (AC-71)', () => {
+    const many = Array.from({ length: 4 }, (_, i) =>
+      req(`SUP-${i + 1}`, { organizations: [{ id: `o${i}`, name: `Org ${i}` }] }),
+    );
+    const v = okView(ok(many, 'Niedrig', false, '4'));
+    expect(v.showMismatch).toBe(true);
+    expect(v.mismatchLine).toBe('Jira priority Niedrig suggests Low impact; customer impact is Critical.');
+    expect(v.priorityNote).toBeNull();
+  });
+
+  it('shows the not-recognised note for a custom priority id (AC-72)', () => {
+    const v = okView(ok([req('SUP-1')], 'P3', false, '10001'));
+    expect(v.showMismatch).toBe(false);
+    expect(v.priorityNote).toBe("Priority 'P3' is not recognised, so no mismatch check was made.");
   });
 
   it('has no priority note for a recognised priority', () => {
@@ -123,12 +150,25 @@ describe('panel view model', () => {
   });
 
   it('shows the nearest breach as key and remaining time (AC-31)', () => {
-    const v = okView(ok([req('L1', { sla: { kind: 'running', breachAtMs: NOW + 90 * 60_000 } })]));
-    expect(v.nearestBreachText).toBe('L1 in 1 h 30 m');
+    const v = okView(ok([req('R1', { sla: { kind: 'running', breachAtMs: NOW + 90 * 60_000 } })]));
+    expect(v.nearestBreachText).toBe('R1 in 1 h 30 m');
   });
 
   it('shows No running SLA when nothing is running (AC-31)', () => {
     expect(okView(ok([req('SUP-1')])).nearestBreachText).toBe('No running SLA');
+  });
+
+  it('says the running SLA is not visible to you when some SLAs are hidden and none is running (AC-31, AC-74)', () => {
+    const v = okView(ok([req('SUP-1', { sla: { kind: 'unavailable' } }), req('SUP-2')]));
+    expect(v.nearestBreachText).toBe('No running SLA visible to you');
+    expect(v.nearestBreachLine).toBe('No running SLA visible to you');
+  });
+
+  it('still names a visible nearest breach when other SLAs are hidden (AC-31, AC-74)', () => {
+    const v = okView(
+      ok([req('SUP-1', { sla: { kind: 'unavailable' } }), req('R1', { sla: { kind: 'running', breachAtMs: NOW + 45 * 60_000 } })]),
+    );
+    expect(v.nearestBreachLine).toBe('Nearest SLA breach: R1 in 45 m');
   });
 
   it('shows the viewer notice in every state (AC-12)', () => {
@@ -143,10 +183,10 @@ describe('panel view model', () => {
     expect(VIEWER_NOTICE).toBe('Figures are based on customer requests you can view.');
   });
 
-  it('shows Requires Jira Service Management as information, not an error (AC-40)', () => {
+  it('shows the Jira Service Management requirement as information, not an error (AC-40)', () => {
     expect(toPanelViewModel({ state: 'jsm-missing' })).toMatchObject({
       kind: 'info',
-      message: 'Requires Jira Service Management',
+      message: 'ChurnShield needs Jira Service Management, and your account needs access to it.',
     });
   });
 
@@ -190,14 +230,77 @@ describe('panel view model', () => {
     expect(Object.keys(v)).not.toContain('impactLevel');
   });
 
-  it('adds a note when only the first 50 linked requests were evaluated', () => {
-    expect(okView(ok([req('SUP-1')], 'Low', true)).truncatedNote).toBe('Only the first 50 linked requests were evaluated.');
+  it('adds a note when linked items were left out (AC-88)', () => {
+    expect(okView(ok([req('SUP-1')], 'Low', true)).truncatedNote).toBe(
+      'Some linked items are not included: the figures cover at most 50 customer requests among the first 200 linked work items.',
+    );
     expect(okView(ok([req('SUP-1')], 'Low', false)).truncatedNote).toBeNull();
+  });
+
+  it('has no SLA-not-visible line when every SLA is visible (AC-74)', () => {
+    expect(okView(ok([req('SUP-1'), req('SUP-2', { sla: { kind: 'breached' } })])).unavailableSlaText).toBeNull();
+  });
+
+  it('says "1 request" for one request whose SLA is not visible (AC-74)', () => {
+    const v = okView(ok([req('SUP-1', { sla: { kind: 'unavailable' } }), req('SUP-2')]));
+    expect(v.unavailableSlaText).toBe('SLA not visible to you: 1 request (no SLA points counted).');
+  });
+
+  it('says "N requests" for several requests whose SLA is not visible (AC-74)', () => {
+    const v = okView(
+      ok([
+        req('SUP-1', { sla: { kind: 'unavailable' } }),
+        req('SUP-2', { sla: { kind: 'unavailable' } }),
+        req('SUP-3', { sla: { kind: 'unavailable' } }),
+        req('SUP-4', { sla: { kind: 'breached' } }),
+      ]),
+    );
+    expect(v.unavailableSlaText).toBe('SLA not visible to you: 3 requests (no SLA points counted).');
+    expect(v.breachedText).toBe('1');
+    expect(v.nearBreachText).toBe('0');
+  });
+
+  it('labels a request whose SLA is not visible and gives it no remaining time (AC-11)', () => {
+    const v = okView(ok([req('SUP-1', { sla: { kind: 'unavailable' } })]));
+    expect(v.rows[0]).toMatchObject({ key: 'SUP-1', slaLabel: 'SLA not visible to you', remainingText: 'Not applicable' });
   });
 
   it('is pure: the same result gives the same view', () => {
     const r = ok([req('SUP-1')]);
     expect(toPanelViewModel(r)).toEqual(toPanelViewModel(r));
+  });
+});
+
+describe('empty state detail follows whether Find hidden matches is available (AC-45)', () => {
+  const none = { title: 'No linked customer requests', detail: null };
+  const POINTER = 'Select "Find hidden matches" below to look for requests that describe the same problem.';
+  const PLAIN = 'No customer requests are linked to this bug yet.';
+
+  it('points to the button when it is available', () => {
+    expect(emptyDetailText(none, true)).toBe(POINTER);
+  });
+
+  it('says only that nothing is linked when the button is not available', () => {
+    expect(emptyDetailText(none, false)).toBe(PLAIN);
+  });
+
+  it('keeps the resolved count for the all-resolved state, whatever the button does', () => {
+    const resolved = { title: 'No open customer requests', detail: '2 resolved linked requests' };
+    expect(emptyDetailText(resolved, true)).toBe('2 resolved linked requests');
+    expect(emptyDetailText(resolved, false)).toBe('2 resolved linked requests');
+  });
+
+  it.each<[RovoState, boolean]>([
+    ['checking', false],
+    ['unavailable', false],
+    ['available', true],
+    ['rejected', true],
+  ])('canFindMatches for Rovo state %s is %s', (state, expected) => {
+    expect(canFindMatches('ENG-1', state)).toBe(expected);
+  });
+
+  it('cannot find matches before the work item key is known', () => {
+    expect(canFindMatches(null, 'available')).toBe(false);
   });
 });
 
@@ -284,8 +387,8 @@ describe('panel texts', () => {
 
   it('reads "No running SLA" on its own, and labels a real nearest breach', () => {
     expect(okView(ok([req('SUP-1')])).nearestBreachLine).toBe('No running SLA');
-    const v = okView(ok([req('L1', { sla: { kind: 'running', breachAtMs: NOW + 90 * 60_000 } })]));
-    expect(v.nearestBreachLine).toBe('Nearest SLA breach: L1 in 1 h 30 m');
+    const v = okView(ok([req('R1', { sla: { kind: 'running', breachAtMs: NOW + 90 * 60_000 } })]));
+    expect(v.nearestBreachLine).toBe('Nearest SLA breach: R1 in 1 h 30 m');
   });
 
   it('uses the singular "request" for one request in an organization', () => {

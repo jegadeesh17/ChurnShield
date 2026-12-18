@@ -4,7 +4,7 @@ import { TransientApiError } from '../../src/ports/jira-jsm';
 import { createSeeder, orgItemId } from '../../src/services/seeder/seeder';
 import { hashAccount, saveLedger, type SeedLedger } from '../../src/services/seeder/ledger';
 import { NO_ENGINEERING_PROJECT, NO_REQUEST_TYPE, NO_SERVICE_PROJECT, REQUIRES_JSM } from '../../src/shared/messages';
-import { MemoryStore } from '../../src/storage/kv';
+import { DESK_ELIGIBILITY_CACHE_KEY, MemoryStore } from '../../src/storage/kv';
 
 function setup(opts: { service?: boolean; software?: boolean; jsm?: boolean } = {}) {
   const fake = new InMemoryJiraJsm({
@@ -38,8 +38,8 @@ function ledger(over: Partial<SeedLedger> = {}): SeedLedger {
     engineeringProjectKey: 'PLAT',
     items: {
       bug: { kind: 'issue', state: 'marked', key: 'PLAT-1', startedAtMs: 1 },
-      L1: { kind: 'issue', state: 'done', key: 'ITS-1', startedAtMs: 1 },
-      U1: { kind: 'issue', state: 'done', key: 'ITS-2', startedAtMs: 1 },
+      U1: { kind: 'issue', state: 'done', key: 'ITS-1', startedAtMs: 1 },
+      U2: { kind: 'issue', state: 'done', key: 'ITS-2', startedAtMs: 1 },
       [orgItemId('Acme Analytics [demo]')]: { kind: 'organization', state: 'done', orgId: '4', startedAtMs: 1 },
     },
     updatedAtMs: 1,
@@ -109,8 +109,8 @@ describe('seeder status', () => {
     expect(s.state).toBe('loaded');
     expect(s.created).toEqual({
       bug: 'PLAT-1',
-      linked: ['ITS-1'],
-      unlinked: ['ITS-2'],
+      linked: [],
+      unlinked: ['ITS-1', 'ITS-2'],
       organizations: ['Acme Analytics [demo]'],
     });
   });
@@ -134,13 +134,33 @@ describe('seeder status', () => {
         status: 'loading',
         items: {
           bug: { kind: 'issue', state: 'creating', startedAtMs: 1 },
-          L1: { kind: 'issue', state: 'unresolved', startedAtMs: 1 },
-          L2: { kind: 'issue', state: 'created', key: 'ITS-3', startedAtMs: 1 },
+          U1: { kind: 'issue', state: 'unresolved', startedAtMs: 1 },
+          U2: { kind: 'issue', state: 'created', key: 'ITS-3', startedAtMs: 1 },
         },
       }),
     );
     const s = await seeder.status();
-    expect(s.created).toEqual({ linked: ['ITS-3'], unlinked: [], organizations: [] });
+    expect(s.created).toEqual({ linked: [], unlinked: ['ITS-3'], organizations: [] });
+  });
+
+  it('AC-78: a second read reuses the saved desk results and still reports a ledger change', async () => {
+    const { seeder, fake, store } = setup();
+    await seeder.status();
+    expect(fake.callLog.filter((c) => c.startsWith('findRequestType'))).toEqual(['findRequestType:1']);
+    expect(await store.get(DESK_ELIGIBILITY_CACHE_KEY)).toEqual({ desks: { '1': { eligible: true, savedAtMs: 1_000 } } });
+    await saveLedger(store, ledger());
+    const s = await seeder.status();
+    expect(fake.callLog.filter((c) => c.startsWith('findRequestType'))).toHaveLength(1);
+    expect(s.state).toBe('loaded');
+    expect(s.target?.serviceProjectName).toBe('IT Support');
+  });
+
+  it('AC-78: an unusable saved value is ignored and the desks are probed again', async () => {
+    const { seeder, fake, store } = setup();
+    await store.set(DESK_ELIGIBILITY_CACHE_KEY, { desks: { '1': { eligible: 'yes' } } });
+    const s = await seeder.status();
+    expect(s.serviceDesks.map((d) => d.id)).toEqual(['1']);
+    expect(fake.callLog.filter((c) => c.startsWith('findRequestType'))).toHaveLength(1);
   });
 
   it('propagates port errors to the caller', async () => {

@@ -20,8 +20,8 @@ describe('fixed messages', () => {
   });
 
   it('uses the exact texts from the architecture', () => {
-    expect(REQUIRES_JSM).toBe('Requires Jira Service Management');
-    expect(messageFor('jsm-missing')).toBe('ChurnShield needs Jira Service Management on this site.');
+    expect(REQUIRES_JSM).toBe('ChurnShield needs Jira Service Management, and your account needs access to it.');
+    expect(messageFor('jsm-missing')).toBe('ChurnShield needs Jira Service Management, and your account needs access to it.');
     expect(messageFor('not-engineering')).toBe('ChurnShield analyses engineering work items.');
     expect(messageFor('not-visible')).toBe('You cannot view this work item.');
     expect(messageFor('transient')).toBe('Could not load customer requests. Try again.');

@@ -55,12 +55,19 @@ function jiraFromScenario(
       .map((l) => ({ ...linkTemplate, outwardIssue: undefined, inwardIssue: { id: '1', key: l.from } })),
   ];
 
+  const STANDARD_PRIORITIES = ['highest', 'high', 'medium', 'low', 'lowest'];
+  const priorityIdOf = (issue: FakeIssue): string | undefined => {
+    if (issue.priorityId !== undefined) return issue.priorityId ?? undefined;
+    const index = STANDARD_PRIORITIES.indexOf((issue.priorityName ?? '').toLowerCase());
+    return index === -1 ? undefined : String(index + 1);
+  };
+
   const issueBody = (issue: FakeIssue, wanted: string[]): unknown => {
     const project = data.projects.find((p) => p.key === issue.projectKey);
     const requestTemplate = requestFixture.issues[0];
     const all: Record<string, unknown> = {
       summary: issue.summary,
-      priority: issue.priorityName ? { id: '3', name: issue.priorityName } : null,
+      priority: issue.priorityName ? { id: priorityIdOf(issue), name: issue.priorityName } : null,
       project: { key: issue.projectKey, name: project?.name ?? '', projectTypeKey: project?.type ?? 'software' },
       issuelinks: linksOf(issue.key),
       status: {
@@ -137,6 +144,13 @@ function jiraFromScenario(
           return { ...template, key: i.key, fields: Object.fromEntries(sent.fields.filter((n) => n in all).map((n) => [n, all[n]])) };
         });
       return json({ issues: found });
+    }
+    if (url.pathname === '/rest/api/3/issue/bulkfetch' && init?.method === 'POST') {
+      const sent = JSON.parse(init.body ?? '{}') as { issueIdsOrKeys: string[]; fields: string[] };
+      const found = sent.issueIdsOrKeys
+        .filter((key) => issues.has(key) && !invisible.has(key))
+        .map((key) => issueBody(issues.get(key)!, sent.fields));
+      return json({ expand: '', issues: found, issueErrors: [] });
     }
     const slaMatch = /^\/rest\/servicedeskapi\/request\/([A-Z0-9_-]+)\/sla$/.exec(url.pathname);
     if (slaMatch) {
@@ -386,10 +400,46 @@ describe('live adapter runs as the current user (AC-51)', () => {
     expect(hoisted.asApp).not.toHaveBeenCalled();
   });
 
-  it('getJsmStatus maps 404 to missing and reads the info path', async () => {
+  it('AC-68: getJsmStatus maps 404 to missing and reads the info path', async () => {
     const calls: string[] = [];
     expect(await makeLive('jsm-missing', calls).getJsmStatus()).toBe('missing');
     expect(calls).toEqual(['/rest/servicedeskapi/info']);
+  });
+
+  describe('AC-68: the availability check reads /info status codes', () => {
+    const liveWithInfoStatus = (status: number): LiveJiraJsm => {
+      hoisted.requestJira.mockResolvedValue(status === 200 ? json(jsmInfo) : json({}, status));
+      return new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    };
+
+    it('200 is available', async () => {
+      expect(await liveWithInfoStatus(200).getJsmStatus()).toBe('available');
+      expect(String(hoisted.requestJira.mock.calls[0][0].value)).toBe('/rest/servicedeskapi/info');
+    });
+
+    it('403 is missing', async () => {
+      expect(await liveWithInfoStatus(403).getJsmStatus()).toBe('missing');
+    });
+
+    it('404 is missing', async () => {
+      expect(await liveWithInfoStatus(404).getJsmStatus()).toBe('missing');
+    });
+
+    it('500 is still a retryable error, not missing (RC-01)', async () => {
+      await expect(liveWithInfoStatus(500).getJsmStatus()).rejects.toBeInstanceOf(TransientApiError);
+    });
+
+    it('a 429 that repeats is still a retryable error, not missing', async () => {
+      vi.useFakeTimers();
+      const live = liveWithInfoStatus(429);
+      const pending = live.getJsmStatus().catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await pending).toBeInstanceOf(TransientApiError);
+    });
+
+    it('401 is an ApiError, not missing', async () => {
+      await expect(liveWithInfoStatus(401).getJsmStatus()).rejects.toBeInstanceOf(ApiError);
+    });
   });
 
   it('getBug reads links in both directions and the project type', async () => {
@@ -405,6 +455,57 @@ describe('live adapter runs as the current user (AC-51)', () => {
     );
     const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
     expect([...(await live.getBug(BUG_KEY)).linkedIssueKeys].sort()).toEqual(['SUP-1', 'SUP-2']);
+  });
+
+  describe('getBug priority id (AC-71, AC-72)', () => {
+    const bugWithPriority = (priority: unknown) => ({
+      ...bugFixture,
+      fields: { ...bugFixture.fields, priority },
+    });
+    const read = async (body: unknown) => {
+      hoisted.requestJira.mockResolvedValueOnce(json(body));
+      return new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 }).getBug('PLAT-2');
+    };
+
+    it('returns the id from fields.priority.id in the recorded issue', async () => {
+      expect(await read(bugFixture)).toMatchObject({ priorityName: 'Medium', priorityId: '3' });
+    });
+
+    it('returns a translated name with its system id', async () => {
+      expect(await read(bugWithPriority({ id: '4', name: 'Niedrig' }))).toMatchObject({
+        priorityName: 'Niedrig',
+        priorityId: '4',
+      });
+    });
+
+    it('returns a custom priority id unchanged', async () => {
+      expect(await read(bugWithPriority({ id: '10001', name: 'P3' }))).toMatchObject({
+        priorityName: 'P3',
+        priorityId: '10001',
+      });
+    });
+
+    it('reads a numeric id as a string', async () => {
+      expect((await read(bugWithPriority({ id: 4, name: 'Niedrig' }))).priorityId).toBe('4');
+    });
+
+    it('tolerates a priority with no id', async () => {
+      expect(await read(bugWithPriority({ name: 'Medium' }))).toMatchObject({ priorityName: 'Medium', priorityId: null });
+    });
+
+    it('tolerates an id that is not a string or number', async () => {
+      expect((await read(bugWithPriority({ id: { x: 1 }, name: 'Medium' }))).priorityId).toBeNull();
+    });
+
+    it('returns null name and id when the priority is null or absent', async () => {
+      expect(await read(bugWithPriority(null))).toMatchObject({ priorityName: null, priorityId: null });
+      const fieldsWithoutPriority: Record<string, unknown> = { ...bugFixture.fields };
+      delete fieldsWithoutPriority.priority;
+      expect(await read({ ...bugFixture, fields: fieldsWithoutPriority })).toMatchObject({
+        priorityName: null,
+        priorityId: null,
+      });
+    });
   });
 });
 
@@ -500,5 +601,213 @@ describe('Organizations field id cache', () => {
     const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
     expect(await live.getRequests([])).toEqual([]);
     expect(hoisted.requestJira).not.toHaveBeenCalled();
+  });
+});
+
+describe('getRequests reads with bulk fetch', () => {
+  const bulkCalls = (): { path: string; method: string; body: { issueIdsOrKeys: string[]; fields: string[] } }[] =>
+    hoisted.requestJira.mock.calls
+      .map((args) => {
+        const [path, init] = args as [Route, { method?: string; body?: string } | undefined];
+        return { path: path.value, method: init?.method ?? 'GET', body: init?.body };
+      })
+      .filter((c) => c.path === '/rest/api/3/issue/bulkfetch')
+      .map((c) => ({ path: c.path, method: c.method, body: JSON.parse(c.body ?? '{}') }));
+
+  const fixtureIssue = (key: string, extra: Record<string, unknown> = {}) => ({
+    ...requestFixture.issues[0],
+    key,
+    fields: { ...requestFixture.issues[0].fields, ...extra },
+  });
+
+  /** Answers the field lookup, and bulk fetch with whatever `bulk` returns for the keys asked. */
+  const liveWith = (bulk: (keys: string[]) => Response | Promise<Response>): LiveJiraJsm => {
+    hoisted.requestJira.mockImplementation(async (path: Route, init?: { body?: string }) => {
+      if (path.value === '/rest/api/3/field') return json(fieldList);
+      if (path.value === '/rest/api/3/issue/bulkfetch') return bulk((JSON.parse(init?.body ?? '{}') as { issueIdsOrKeys: string[] }).issueIdsOrKeys);
+      return json({}, 404);
+    });
+    return new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+  };
+
+  const keysUpTo = (n: number): string[] => Array.from({ length: n }, (_, i) => `SUP-${i + 1}`);
+  const allFound = (keys: string[]): Response => json({ issues: keys.map((k) => fixtureIssue(k)), issueErrors: [] });
+
+  it('AC-88: posts the keys with status, project, reporter and the Organizations field', async () => {
+    const live = makeLive('three-linked');
+    const views = await live.getRequests(['SUP-1', 'SUP-2']);
+    expect(views.map((v) => v.key)).toEqual(['SUP-1', 'SUP-2']);
+    const calls = bulkCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe('POST');
+    expect(calls[0].body).toEqual({ issueIdsOrKeys: ['SUP-1', 'SUP-2'], fields: ['status', 'project', 'reporter', ORG_FIELD] });
+    expect(hoisted.requestJira.mock.calls.some((args) => /\/rest\/api\/3\/issue\/SUP-/.test((args[0] as Route).value))).toBe(false);
+  });
+
+  it('AC-88: 200 keys make exactly 2 bulk calls of 100 keys', async () => {
+    const live = liveWith(allFound);
+    const views = await live.getRequests(keysUpTo(200));
+    expect(views).toHaveLength(200);
+    expect(bulkCalls().map((c) => c.body.issueIdsOrKeys.length)).toEqual([100, 100]);
+  });
+
+  it('AC-88: 201 keys make 3 bulk calls, and 100 keys make 1', async () => {
+    await liveWith(allFound).getRequests(keysUpTo(201));
+    expect(bulkCalls().map((c) => c.body.issueIdsOrKeys.length)).toEqual([100, 100, 1]);
+    hoisted.requestJira.mockReset();
+    await liveWith(allFound).getRequests(keysUpTo(100));
+    expect(bulkCalls().map((c) => c.body.issueIdsOrKeys.length)).toEqual([100]);
+  });
+
+  it('AC-88: bulk calls run one after another', async () => {
+    let running = 0;
+    let peak = 0;
+    const live = liveWith(async (keys) => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      return allFound(keys);
+    });
+    await live.getRequests(keysUpTo(250));
+    expect(bulkCalls()).toHaveLength(3);
+    expect(peak).toBe(1);
+  });
+
+  it('sends a duplicated key once', async () => {
+    const live = liveWith(allFound);
+    const views = await live.getRequests(['ITS-1', 'ITS-1', 'ITS-1']);
+    expect(views.map((v) => v.key)).toEqual(['ITS-1']);
+    expect(bulkCalls()[0].body.issueIdsOrKeys).toEqual(['ITS-1']);
+  });
+
+  it('AC-11: keys the user cannot view or that no longer exist are left out of the answer', async () => {
+    const live = liveWith((keys) => json({ expand: '', issues: keys.filter((k) => k === 'ITS-1').map((k) => fixtureIssue(k)), issueErrors: [] }));
+    const views = await live.getRequests(['ITS-1', 'ITS-2', 'ITS-999']);
+    expect(views.map((v) => v.key)).toEqual(['ITS-1']);
+  });
+
+  it('an issueErrors entry for one key does not fail the others', async () => {
+    const live = liveWith(() =>
+      json({ issues: [fixtureIssue('ITS-1'), fixtureIssue('ITS-3')], issueErrors: [{ issueIdsOrKeys: ['ITS-2'], errorMessage: 'not found' }] }),
+    );
+    const views = await live.getRequests(['ITS-1', 'ITS-2', 'ITS-3']);
+    expect(views.map((v) => v.key)).toEqual(['ITS-1', 'ITS-3']);
+  });
+
+  it('a moved key is returned under its new key', async () => {
+    const live = liveWith(() => json({ issues: [fixtureIssue('NEW-7')], issueErrors: [] }));
+    const views = await live.getRequests(['OLD-7']);
+    expect(views.map((v) => v.key)).toEqual(['NEW-7']);
+  });
+
+  it('reads status category, service desk flag, organizations and reporter from the fixture shape', async () => {
+    const live = liveWith(() => json(requestFixture));
+    const views = await live.getRequests(['ITS-1', 'ITS-2']);
+    expect(views).toEqual([
+      {
+        key: 'ITS-1',
+        projectKey: 'ITS',
+        isServiceRequest: true,
+        statusCategory: 'indeterminate',
+        organizations: [{ id: '1', name: 'Fixture Organization One' }],
+        reporterDisplayName: 'Fixture Reporter One',
+      },
+      {
+        key: 'ITS-2',
+        projectKey: 'ITS',
+        isServiceRequest: true,
+        statusCategory: 'done',
+        organizations: [],
+        reporterDisplayName: 'Fixture Reporter Two',
+      },
+    ]);
+  });
+
+  /** Bulk fetch answers `bulkStatus` as a whole; a single-issue read answers from `single`. Returns the single-issue paths asked. */
+  const liveWithSingles = (
+    bulkStatus: number,
+    single: (key: string) => Response | Promise<Response>,
+  ): { live: LiveJiraJsm; singlePaths: string[] } => {
+    const singlePaths: string[] = [];
+    hoisted.requestJira.mockImplementation(async (path: Route) => {
+      if (path.value === '/rest/api/3/field') return json(fieldList);
+      if (path.value === '/rest/api/3/issue/bulkfetch') return json({}, bulkStatus);
+      const m = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\?fields=(.*)$/.exec(path.value);
+      if (!m) return json({}, 404);
+      singlePaths.push(path.value);
+      return single(m[1]);
+    });
+    return { live: new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 }), singlePaths };
+  };
+
+  it.each([400, 403, 404])('AC-11: a whole-call bulk %i falls back to one read per key and drops unreadable keys', async (status) => {
+    const { live, singlePaths } = liveWithSingles(status, (key) =>
+      key === 'ITS-2' ? json({}, 403) : key === 'ITS-3' ? json({}, 404) : json(fixtureIssue(key)),
+    );
+    const views = await live.getRequests(['ITS-1', 'ITS-2', 'ITS-3', 'ITS-4']);
+    expect(views.map((v) => v.key)).toEqual(['ITS-1', 'ITS-4']);
+    expect(singlePaths).toHaveLength(4);
+    expect(decodeURIComponent(singlePaths[0])).toBe(`/rest/api/3/issue/ITS-1?fields=status,project,reporter,${ORG_FIELD}`);
+    expect(views[0].isServiceRequest).toBe(true);
+  });
+
+  it('AC-11: the per-key fallback reads at most 5 keys at once', async () => {
+    let running = 0;
+    let peak = 0;
+    const { live } = liveWithSingles(403, async (key) => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      return json(fixtureIssue(key));
+    });
+    expect(await live.getRequests(keysUpTo(20))).toHaveLength(20);
+    expect(peak).toBe(5);
+  });
+
+  it('AC-11: only the chunk whose bulk call failed is read key by key', async () => {
+    let bulk = 0;
+    const singles: string[] = [];
+    hoisted.requestJira.mockImplementation(async (path: Route, init?: { body?: string }) => {
+      if (path.value === '/rest/api/3/field') return json(fieldList);
+      if (path.value === '/rest/api/3/issue/bulkfetch') {
+        const keys = (JSON.parse(init?.body ?? '{}') as { issueIdsOrKeys: string[] }).issueIdsOrKeys;
+        return ++bulk === 1 ? allFound(keys) : json({}, 403);
+      }
+      const key = /issue\/([A-Z]+-\d+)\?/.exec(path.value)?.[1] ?? '';
+      singles.push(key);
+      return json(fixtureIssue(key));
+    });
+    const live = new LiveJiraJsm({ store: new MemoryStore(), clock: () => 0 });
+    expect(await live.getRequests(keysUpTo(102))).toHaveLength(102);
+    expect(singles).toEqual(['SUP-101', 'SUP-102']);
+  });
+
+  it('keeps the error mapping for a bulk 5xx, and a per-key error other than 403 or 404 still fails the read', async () => {
+    await expect(liveWith(() => json({}, 503)).getRequests(['ITS-1'])).rejects.toBeInstanceOf(TransientApiError);
+    await expect(liveWithSingles(400, () => json({}, 503)).live.getRequests(['ITS-1'])).rejects.toBeInstanceOf(TransientApiError);
+    await expect(liveWithSingles(400, () => json({}, 400)).live.getRequests(['ITS-1'])).rejects.toBeInstanceOf(ApiError);
+    await expect(liveWithSingles(403, () => json({}, 403)).live.getRequests(['ITS-1'])).resolves.toEqual([]);
+  });
+
+  it('passes the consent error through from a per-key read unchanged', async () => {
+    const consent = Object.assign(new Error('consent'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+    const { live } = liveWithSingles(403, () => {
+      throw consent;
+    });
+    await expect(live.getRequests(['ITS-1'])).rejects.toBe(consent);
+  });
+
+  it('fails the whole read when a later batch fails, and passes the consent error through', async () => {
+    let call = 0;
+    const failing = liveWith((keys) => (++call === 2 ? json({}, 503) : allFound(keys)));
+    await expect(failing.getRequests(keysUpTo(150))).rejects.toBeInstanceOf(TransientApiError);
+    hoisted.requestJira.mockReset();
+    const consent = Object.assign(new Error('consent'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+    const live = liveWith(() => {
+      throw consent;
+    });
+    await expect(live.getRequests(['ITS-1'])).rejects.toBe(consent);
   });
 });

@@ -1,6 +1,6 @@
 import api, { type Route, type APIResponse, type RequestInit } from '@forge/api';
 import { REQUEST_TIMEOUT_MS } from '../../config';
-import { ApiError, NotVisibleError, TransientApiError } from '../../ports/errors';
+import { ApiError, NotVisibleError, TransientApiError, rethrowIfNeedsAuthentication } from '../../ports/errors';
 
 const RETRY_DELAY_MS = 500;
 
@@ -19,6 +19,7 @@ async function attempt(path: Route, init: RequestInit): Promise<APIResponse> {
   try {
     return await Promise.race([api.asUser().requestJira(path, init), timeout]);
   } catch (error) {
+    rethrowIfNeedsAuthentication(error);
     if (error instanceof TransientApiError) throw error;
     throw new TransientApiError('network failure');
   } finally {

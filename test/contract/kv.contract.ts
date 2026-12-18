@@ -35,5 +35,39 @@ export function runKvContract(name: string, makeStore: () => KeyValueStore): voi
       await s.delete('a');
       expect(await s.get('b')).toBe(2);
     });
+
+    it('setIfAbsent writes an absent key and returns true', async () => {
+      const s = makeStore();
+      expect(await s.setIfAbsent('k', { a: 1 })).toBe(true);
+      expect(await s.get('k')).toEqual({ a: 1 });
+    });
+
+    it('setIfAbsent returns false for an existing key and leaves its value', async () => {
+      const s = makeStore();
+      await s.set('k', { owner: 'first' });
+      expect(await s.setIfAbsent('k', { owner: 'second' })).toBe(false);
+      expect(await s.get('k')).toEqual({ owner: 'first' });
+    });
+
+    it('setIfAbsent accepts a ttl and still creates only once', async () => {
+      const s = makeStore();
+      expect(await s.setIfAbsent('k', 'one', { ttlSeconds: 3600 })).toBe(true);
+      expect(await s.setIfAbsent('k', 'two', { ttlSeconds: 3600 })).toBe(false);
+      expect(await s.get('k')).toBe('one');
+    });
+
+    it('setIfAbsent lets exactly one of two concurrent callers create the key', async () => {
+      const s = makeStore();
+      const results = await Promise.all([s.setIfAbsent('k', 'a'), s.setIfAbsent('k', 'b')]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(await s.get('k')).toBe(results[0] ? 'a' : 'b');
+    });
+
+    it('setIfAbsent succeeds again after the key is deleted', async () => {
+      const s = makeStore();
+      await s.setIfAbsent('k', 'a');
+      await s.delete('k');
+      expect(await s.setIfAbsent('k', 'b')).toBe(true);
+    });
   });
 }

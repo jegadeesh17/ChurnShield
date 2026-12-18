@@ -101,3 +101,39 @@ export function callArguments(code: string, name: string): string[] {
   }
   return calls;
 }
+
+export interface CatchBlock {
+  /** Name of the catch parameter, or null for `catch {` and for a destructured parameter. */
+  param: string | null;
+  /** Text between the braces of the catch body. */
+  body: string;
+}
+
+/** Index just past the `}` that closes the `{` at `open`, skipping string literals; -1 when unbalanced. */
+function closingBrace(code: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < code.length; i += 1) {
+    const ch = code[i];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      i += 1;
+      while (i < code.length && code[i] !== ch) i += code[i] === '\\' ? 2 : 1;
+    } else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+/** Every `catch` block in comment-free source, in file order. A promise `.catch(handler)` is not a block. */
+export function catchBlocks(code: string): CatchBlock[] {
+  const blocks: CatchBlock[] = [];
+  for (const match of code.matchAll(/(?<![.\w$])catch\s*(?:\(([^)]*)\))?\s*\{/g)) {
+    const open = (match.index ?? 0) + match[0].length - 1;
+    const end = closingBrace(code, open);
+    const declared = match[1]?.trim().match(/^[A-Za-z_$][\w$]*/)?.[0] ?? null;
+    blocks.push({ param: declared, body: end === -1 ? code.slice(open + 1) : code.slice(open + 1, end - 1) });
+  }
+  return blocks;
+}
