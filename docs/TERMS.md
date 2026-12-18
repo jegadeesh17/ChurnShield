@@ -1,6 +1,6 @@
 # ChurnShield terms of use
 
-Last updated: 2026-12-16
+Last updated: 2026-12-18
 
 By installing or using ChurnShield ("the app"), you agree to these terms. They are written by the developer of ChurnShield in plain English.
 
@@ -36,8 +36,8 @@ The developer of ChurnShield may change these terms or stop providing the app at
 
 ## Governing law
 
-GOVERNING_LAW_PENDING
+These terms are governed by the laws of India.
 
 ## Contact
 
-SUPPORT_CONTACT_PENDING
+Questions about these terms: email jegadeeshmsd@gmail.com.

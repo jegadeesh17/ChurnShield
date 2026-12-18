@@ -8,7 +8,7 @@ const kv = read('src/storage/kv.ts');
 const privacy = read('docs/PRIVACY.md');
 const terms = read('docs/TERMS.md');
 
-// A placeholder may only be replaced by a real email address or link: removing it without one must fail.
+// The support contact must be a real email address or link.
 const REAL_CONTACT = /[\w.+-]+@[\w-]+(\.[\w-]+)+|https:\/\/\S+/;
 
 /** Every stored key the code defines: the `*_KEY` constants, and the claim-key prefix (its full key has a suffix). */
@@ -54,18 +54,19 @@ describe('policy documents are public-safe', () => {
   });
 });
 
-describe('contact placeholders', () => {
+describe('contact and governing law', () => {
   it.each([
     ['docs/PRIVACY.md', privacy],
     ['docs/TERMS.md', terms],
-  ])('%s keeps SUPPORT_CONTACT_PENDING until a real email or link replaces it', (_name, text) => {
-    const hasPlaceholder = text.includes('SUPPORT_CONTACT_PENDING');
-    const hasRealContact = REAL_CONTACT.test(text);
-    expect(hasPlaceholder || hasRealContact).toBe(true);
+  ])('%s has a real support contact and no placeholder', (_name, text) => {
+    expect(text).not.toContain('SUPPORT_CONTACT_PENDING');
+    const section = text.slice(text.indexOf('## Contact'));
+    expect(section).toMatch(REAL_CONTACT);
   });
 
-  it('keeps GOVERNING_LAW_PENDING in the terms until a governing law is named', () => {
+  it('names India as the governing law in the terms, with no placeholder', () => {
+    expect(terms).not.toContain('GOVERNING_LAW_PENDING');
     const section = terms.slice(terms.indexOf('## Governing law'), terms.indexOf('## Contact'));
-    expect(section.includes('GOVERNING_LAW_PENDING') || /governed by/i.test(section)).toBe(true);
+    expect(section).toContain('governed by the laws of India');
   });
 });

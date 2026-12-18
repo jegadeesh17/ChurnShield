@@ -1,6 +1,6 @@
 # ChurnShield privacy policy
 
-Last updated: 2026-12-16
+Last updated: 2026-12-18
 
 This policy describes what ChurnShield ("the app"), a Forge app for Jira Cloud, reads, stores and shares. It was written by the developer of ChurnShield and is a statement of how the app behaves, not a legal certification of any kind.
 
@@ -58,4 +58,4 @@ If this policy changes, the "Last updated" date changes with it.
 
 ## Contact
 
-SUPPORT_CONTACT_PENDING
+Questions or requests about your data: email jegadeeshmsd@gmail.com.
