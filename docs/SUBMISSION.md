@@ -2,6 +2,8 @@
 
 Text for the Codegeist 2026 submission form. Each section is pasted into one field.
 
+Demo video: https://youtu.be/bRKzNqK5R6s (2:38, public on YouTube).
+
 ## Testing instructions
 
 Requires Jira Service Management and Rovo

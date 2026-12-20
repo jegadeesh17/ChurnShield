@@ -162,7 +162,7 @@ Tick each line while you follow the steps above. The last column says which acce
 | [ ] | Priority field after every step | Still Low | AC-32 |
 | [ ] | The agent opens by hand from Rovo chat | Yes, by choosing ChurnShield | AC-54 |
 | [ ] | A non-agent viewer of the bug | Requests counted, "SLA not visible to you: N requests" shown | AC-74 |
-| [ ] | The video script runs under 5 minutes and opens on the empty panel, then the agent | See docs/DEMO_VIDEO_SCRIPT.md | AC-55 |
+| [ ] | The demo video runs under 5 minutes and its live demo opens on the empty panel, then the agent | https://youtu.be/bRKzNqK5R6s (2:38); plan in docs/DEMO_VIDEO_SCRIPT.md | AC-55 |
 | [ ] | The submission contains a "Why this is new" statement of at most 150 words | See docs/SUBMISSION.md | AC-56 |
 | [ ] | A load that stopped part way, opened again by the same administrator | "Demo data is partly loaded.", the projects it uses, and "Load again to finish it, or remove it."; loading again finishes it | AC-37 |
 | [ ] | "Remove demo data" | Page says "No demo data is loaded." | AC-36 |

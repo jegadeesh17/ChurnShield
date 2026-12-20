@@ -217,7 +217,7 @@ These are product requirements: the app is evaluated on a fresh site by people w
 - AC-52: Given the repository, When an evaluator opens the testing instructions, Then the first lines state "Requires Jira Service Management and Rovo", and the steps take about 10 minutes from install to finished story.
 - AC-53: Given the testing instructions, When followed on a fresh site, Then they quote a load time of "1–2 minutes" and every expected value they quote matches the panel: before linking, "No linked customer requests", priority Low and no mismatch; after linking the 5 planted matches, 5 open requests, 4 organizations plus 1 request with no organization, Critical and "Priority mismatch".
 - AC-54: Given the testing instructions, When read, Then they cover known platform quirks: where the issue panel appears and that it may start collapsed, and how to open the agent in Rovo chat.
-- AC-55: Given the demo video script, When timed, Then it runs under 5 minutes, opens on the sample bug's empty panel (priority Low, nothing linked), and shows the agent finding hidden unlinked requests before any other feature.
+- AC-55: Given the demo video, When timed, Then it runs under 5 minutes, its live demo opens on the sample bug's empty panel (priority Low, nothing linked), and it shows the agent finding hidden unlinked requests before any other feature. Short slides on the problem and the idea may come before the live demo.
 - AC-56: Given the submission materials, When read, Then they include a "why this is new" statement of at most 150 words that names what existing tools do not do (customer- and SLA-weighted priority mismatch across JSM and Jira, with confirmed linking).
 
 ## 6. Milestone mapping

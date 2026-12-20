@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Demo data now starts with nothing linked: one sample bug with priority Low, 5 matching customer requests, 3 unrelated requests and 4 organizations. Linking the 5 matches in Rovo takes the panel from "No linked customer requests" to Critical with a "Priority mismatch" warning. A load takes 1–2 minutes.
-- Testing guide, submission text, demo video script and README follow the new story; the video opens on the empty panel and runs about 3:21.
+- Testing guide, submission text, demo video script and README follow the new story; the published demo video runs 2:38: short slides on the problem and the idea, then the live demo starting on the empty panel.
 - Renamed default Jira priorities are recognised by their system id; custom priorities show "not recognised" and no mismatch check is made.
 - The demo data page shows the outcome of each step in words and colour (completed, completed with items to review, not completed), shows which projects a recorded load uses, and hides the project pickers once a load is recorded (ADR-0023).
 - Demo data loads create, mark and link requests three at a time, bringing a full load to about a minute.
@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Testing guide notes that site automation can resolve the demo requests, and how to start again.
 - Privacy policy and terms name a support contact and the governing law (India).
 - Testing guide explains how to link the demo requests by hand on a site without Rovo, and records the fresh-site walkthrough.
+- README and submission text link the demo video (https://youtu.be/bRKzNqK5R6s).
 - Demo data page status reads "Demo data is loaded." once data is loaded; "Demo data is already present." is kept for a second load that creates nothing.
 
 ### Fixed
