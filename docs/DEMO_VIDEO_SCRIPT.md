@@ -2,6 +2,8 @@
 
 Target length: 3:21, under the 5:00 limit. The video opens on the sample bug's empty panel (priority Low, nothing linked), then shows the agent finding hidden, unlinked customer requests, before any other feature (AC-55).
 
+The published video (https://youtu.be/bRKzNqK5R6s, 2:38) tells the same story in a shorter form: about 40 seconds of slides (the hook, the problem and the idea), then the live demo in the order of scenes 1 to 4, starting on the sample bug's empty panel, then slides on trust and on trying the demo data, and the end card. The narration was rewritten for that structure; the scene table below is the original recording plan.
+
 Timing rule: narration is timed at 140 words per minute (2.33 words per second), plus the listed pauses. Total narration 396 words = 169.7 s. Total pauses 31 s. Total 200.7 s = 3:21. That leaves 1:39 of slack under 5:00, and 1:24 under the 4:45 working limit.
 
 ## Before recording

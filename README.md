@@ -6,6 +6,8 @@ ChurnShield is an Atlassian Forge app for Jira and Jira Service Management (JSM)
 
 Built for Atlassian Codegeist 2026, category Apps for Business Teams, with the Best Agents (Rovo) bonus in view.
 
+Demo video (2:38): [https://youtu.be/bRKzNqK5R6s](https://youtu.be/bRKzNqK5R6s)
+
 ## The demo story
 
 The demo data page loads one sample bug with priority Low and eight customer requests, none linked to it. Opened as it is, the bug's panel says "No linked customer requests": Jira says Low and nothing shows that anyone is affected. In Rovo chat, the agent finds the five requests that describe the same sign-in problem. You confirm the links, reload the panel, and it shows 5 open requests, 4 customer organizations and 1 request with no organization, impact level **Critical**, a **Priority mismatch** warning, and the working behind the verdict: "Why Critical: 5 open requests × 1 + 4 organizations × 2 = 13 (Critical is 12 or more)." The Jira priority stays Low; a person decides what to do.
